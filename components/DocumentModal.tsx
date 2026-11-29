@@ -248,14 +248,15 @@ export default function DocumentModal({
       if (existingIdx !== -1) {
         const nextQty = Number(prev[existingIdx].quantity || 0) + 1;
         return prev.map((li, i) =>
-          i === existingIdx ? { ...li, quantity: nextQty } : li
+          i === existingIdx ? { ...li, quantity: nextQty, qtyText: String(nextQty) } : li
         );
       }
 
-      const newItem: LineItem = {
+      const newItem: DraftLineItem = {
         product_id: p.id,
         description: p.name,
         quantity: 1,
+        qtyText: '1',
         unit_price: Number(p.unit_price || 0)
       };
 
