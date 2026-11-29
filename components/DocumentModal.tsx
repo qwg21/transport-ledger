@@ -266,7 +266,7 @@ export default function DocumentModal({
     });
   };
 
-  const updateLineItem = (idx: number, patch: Partial<LineItem>) => {
+  const updateLineItem = (idx: number, patch: Partial<DraftLineItem>) => {
     setShortfalls([]);
     setLineItems(prev => prev.map((li, i) => (i === idx ? { ...li, ...patch } : li)));
   };
