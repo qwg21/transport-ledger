@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { supabase } from '@/lib/supabase';
-import { Users, Package, PlusCircle, Trash2, AlertTriangle, PackagePlus } from 'lucide-react';
+import { Users, Package, PlusCircle, Trash2, AlertTriangle, PackagePlus, Pencil, Check, X } from 'lucide-react';
 import { invoiceBalance } from '@/lib/documents';
 import { topUpStockShortfalls } from '@/lib/inventorySync';
 import type { Customer, DocumentRecord, Product, ProductVariant } from '@/lib/types';
@@ -43,6 +43,52 @@ export default function CataloguesSection({
   const [taxRate, setTaxRate] = useState('0');
   const [initialStock, setInitialStock] = useState('');
   const [initialCost, setInitialCost] = useState('');
+
+  // Inline unit price editing
+  const [editingPriceId, setEditingPriceId] = useState<string | null>(null);
+  const [editingPriceValue, setEditingPriceValue] = useState('');
+  const [savingPrice, setSavingPrice] = useState(false);
+
+  const startEditingPrice = (product: Product) => {
+    if (isReadOnly) return;
+    setEditingPriceId(product.id);
+    setEditingPriceValue(String(Number(product.unit_price || 0)));
+  };
+
+  const handleSavePrice = async (productId: string) => {
+    if (isReadOnly || savingPrice) return;
+    const parsed = parseFloat(editingPriceValue);
+    if (isNaN(parsed) || parsed < 0) {
+      alert('Enter a valid price (0 or greater).');
+      return;
+    }
+
+    setSavingPrice(true);
+    try {
+      const { error } = await supabase
+        .from('products_services')
+        .update({ unit_price: parsed })
+        .eq('id', productId)
+        .eq('org_id', orgId);
+
+      if (error) {
+        alert(error.message);
+        return;
+      }
+
+      // Sync selling_price on linked variants so inventory & catalogue stay aligned
+      await supabase
+        .from('product_variants')
+        .update({ selling_price: parsed })
+        .eq('product_id', productId)
+        .eq('org_id', orgId);
+
+      setEditingPriceId(null);
+      onRefresh();
+    } finally {
+      setSavingPrice(false);
+    }
+  };
 
   // Tracked inventory variants for live stock display
   const [variants, setVariants] = useState<ProductVariant[]>([]);
