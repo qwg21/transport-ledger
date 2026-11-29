@@ -428,80 +428,137 @@ export default function CataloguesSection({
         )}
       </form>
 
-      <div className="bg-white border border-slate-200 rounded-2xl p-5">
-        <h3 className="font-bold text-slate-800 flex items-center gap-2 mb-3 text-sm">
+      <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3">
+        <h3 className="font-bold text-slate-800 flex items-center gap-2 text-sm">
           <Package className="w-4 h-4 text-blue-600" /> Products &amp; Services ({products.length})
         </h3>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="text-xs uppercase text-slate-500 border-b border-slate-200">
-              <tr>
-                <th className="py-2 px-2">Type</th>
-                <th className="py-2 px-2">Name &amp; Description</th>
-                <th className="py-2 px-2">Stock Status</th>
-                <th className="py-2 px-2 text-right">Price ({currency})</th>
-                <th className="py-2 px-2 text-right">Tax</th>
-                <th className="py-2 px-2 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {products.length === 0 ? (
-                <tr><td colSpan={6} className="py-6 text-center text-slate-400">No products or services saved yet.</td></tr>
-              ) : products.map(p => {
+
+        {products.length === 0 ? (
+          <div className="py-6 text-center text-sm text-slate-400">
+            No products or services saved yet.
+          </div>
+        ) : (
+          <>
+            {/* Mobile Stacked Cards (No Horizontal Scroll) */}
+            <div className="md:hidden space-y-3">
+              {products.map(p => {
                 const prodVars = variantsByProduct.get(p.id) || [];
                 const isTracked = p.item_type === 'PRODUCT' && prodVars.length > 0;
                 const totalQty = prodVars.reduce((sum, v) => sum + Number(v.stock_qty || 0), 0);
                 const maxReorder = prodVars.reduce((m, v) => Math.max(m, Number(v.reorder_level || 0)), 0);
                 const isOutOfStock = isTracked && totalQty <= 0;
                 const isLowStock = isTracked && totalQty > 0 && totalQty <= maxReorder;
+                const isEditing = editingPriceId === p.id;
 
                 return (
-                  <tr key={p.id} className={isOutOfStock ? 'bg-rose-50/40' : 'hover:bg-slate-50'}>
-                    <td className="py-2.5 px-2">
-                      <span className="px-2 py-0.5 text-xs font-semibold rounded bg-slate-100 text-slate-700">
+                  <div
+                    key={p.id}
+                    className={`border rounded-xl p-3.5 space-y-2.5 ${
+                      isOutOfStock ? 'border-rose-200 bg-rose-50/40' : 'border-slate-200 bg-slate-50/40'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-bold text-slate-900 text-sm break-words">{p.name}</div>
+                        {p.description && p.description !== p.name && (
+                          <div className="text-xs text-slate-500 mt-0.5 break-words">{p.description}</div>
+                        )}
+                      </div>
+                      <span className="shrink-0 px-2 py-0.5 text-[10px] font-bold uppercase rounded bg-slate-200/70 text-slate-700">
                         {p.item_type}
                       </span>
-                    </td>
-                    <td className="py-2.5 px-2">
-                      <div className="font-semibold text-slate-900">{p.name}</div>
-                      <div className="text-xs text-slate-500">{p.description}</div>
-                    </td>
-                    <td className="py-2.5 px-2">
-                      {p.item_type === 'SERVICE' ? (
-                        <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-slate-100 text-slate-600">
-                          Service
-                        </span>
-                      ) : !isTracked ? (
-                        <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-blue-50 text-blue-700">
-                          Untracked
-                        </span>
-                      ) : isOutOfStock ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 text-xs font-bold rounded-full bg-rose-100 text-rose-700">
-                          <AlertTriangle className="w-3 h-3" /> Out of Stock (0)
-                        </span>
-                      ) : isLowStock ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 text-xs font-bold rounded-full bg-amber-100 text-amber-800">
-                          Low Stock ({totalQty} left)
-                        </span>
-                      ) : (
-                        <span className="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-emerald-50 text-emerald-700">
-                          In Stock ({totalQty})
-                        </span>
-                      )}
-                    </td>
-                    <td className="py-2.5 px-2 text-right font-bold">{Number(p.unit_price).toLocaleString()}</td>
-                    <td className="py-2.5 px-2 text-right text-xs text-slate-500">{p.tax_rate}%</td>
-                    <td className="py-2.5 px-2 text-right">
-                      <div className="inline-flex items-center justify-end gap-1.5">
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <div>
+                        {p.item_type === 'SERVICE' ? (
+                          <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-slate-100 text-slate-600">
+                            Service
+                          </span>
+                        ) : !isTracked ? (
+                          <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-blue-50 text-blue-700">
+                            Untracked
+                          </span>
+                        ) : isOutOfStock ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 text-xs font-bold rounded-full bg-rose-100 text-rose-700">
+                            <AlertTriangle className="w-3 h-3" /> Out of Stock (0)
+                          </span>
+                        ) : isLowStock ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 text-xs font-bold rounded-full bg-amber-100 text-amber-800">
+                            Low Stock ({totalQty} left)
+                          </span>
+                        ) : (
+                          <span className="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-emerald-50 text-emerald-700">
+                            In Stock ({totalQty})
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="text-right">
+                        <div className="text-sm font-extrabold text-slate-900 tabular-money">
+                          {currency} {Number(p.unit_price).toLocaleString()}
+                        </div>
+                        <div className="text-[11px] text-slate-400">Tax: {p.tax_rate}%</div>
+                      </div>
+                    </div>
+
+                    {isEditing ? (
+                      <div className="flex items-center gap-2 pt-1.5 border-t border-slate-200">
+                        <input
+                          type="number"
+                          min="0"
+                          step="any"
+                          autoFocus
+                          aria-label={`Unit price for ${p.name}`}
+                          value={editingPriceValue}
+                          onFocus={e => e.target.select()}
+                          onChange={e => setEditingPriceValue(e.target.value)}
+                          onKeyDown={e => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handleSavePrice(p.id);
+                            } else if (e.key === 'Escape') {
+                              setEditingPriceId(null);
+                            }
+                          }}
+                          className="flex-1 min-h-[40px] border border-blue-400 rounded-xl px-3 py-1.5 text-sm font-bold bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                        <button
+                          type="button"
+                          disabled={savingPrice}
+                          onClick={() => handleSavePrice(p.id)}
+                          className="min-h-[40px] px-3 rounded-xl bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1 hover:bg-emerald-700 disabled:opacity-40"
+                        >
+                          <Check className="w-4 h-4" /> Save
+                        </button>
+                        <button
+                          type="button"
+                          disabled={savingPrice}
+                          onClick={() => setEditingPriceId(null)}
+                          className="min-h-[40px] px-2.5 rounded-xl bg-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-300 disabled:opacity-40"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-2 pt-1.5 border-t border-slate-200/80">
+                        <button
+                          type="button"
+                          disabled={isReadOnly}
+                          onClick={() => startEditingPrice(p)}
+                          className="flex-1 min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-white border border-slate-200 hover:bg-slate-100 text-slate-800 disabled:opacity-40"
+                        >
+                          <Pencil className="w-3.5 h-3.5 text-blue-600" /> Edit Price
+                        </button>
                         {p.item_type === 'PRODUCT' && (
                           <button
                             type="button"
                             disabled={isReadOnly}
                             onClick={() => openRestockModal(p)}
-                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition disabled:opacity-40 ${
+                            className={`flex-1 min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition disabled:opacity-40 ${
                               isOutOfStock
-                                ? 'bg-rose-600 hover:bg-rose-700 text-white shadow-xs'
-                                : 'bg-slate-100 hover:bg-slate-200 text-slate-800'
+                                ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                                : 'bg-white border border-slate-200 hover:bg-slate-100 text-slate-800'
                             }`}
                           >
                             <PackagePlus className="w-3.5 h-3.5" /> Restock
@@ -511,18 +568,173 @@ export default function CataloguesSection({
                           type="button"
                           disabled={isReadOnly}
                           onClick={() => handleDelete('products_services', p.id, p.name)}
-                          className="p-1.5 text-slate-400 hover:text-rose-600 disabled:opacity-30"
+                          aria-label={`Delete ${p.name}`}
+                          className="min-h-[38px] px-2.5 rounded-xl bg-white border border-slate-200 text-slate-400 hover:text-rose-600 disabled:opacity-30"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
-                    </td>
-                  </tr>
+                    )}
+                  </div>
                 );
               })}
-            </tbody>
-          </table>
-        </div>
+            </div>
+
+            {/* Desktop Table */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="text-xs uppercase text-slate-500 border-b border-slate-200">
+                  <tr>
+                    <th className="py-2 px-2">Type</th>
+                    <th className="py-2 px-2">Item / Service</th>
+                    <th className="py-2 px-2">Stock Status</th>
+                    <th className="py-2 px-2 text-right">Price ({currency})</th>
+                    <th className="py-2 px-2 text-right">Tax</th>
+                    <th className="py-2 px-2 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {products.map(p => {
+                    const prodVars = variantsByProduct.get(p.id) || [];
+                    const isTracked = p.item_type === 'PRODUCT' && prodVars.length > 0;
+                    const totalQty = prodVars.reduce((sum, v) => sum + Number(v.stock_qty || 0), 0);
+                    const maxReorder = prodVars.reduce((m, v) => Math.max(m, Number(v.reorder_level || 0)), 0);
+                    const isOutOfStock = isTracked && totalQty <= 0;
+                    const isLowStock = isTracked && totalQty > 0 && totalQty <= maxReorder;
+
+                    return (
+                      <tr key={p.id} className={isOutOfStock ? 'bg-rose-50/40' : 'hover:bg-slate-50'}>
+                        <td className="py-2.5 px-2">
+                          <span className="px-2 py-0.5 text-xs font-semibold rounded bg-slate-100 text-slate-700">
+                            {p.item_type}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-2">
+                          <div className="font-semibold text-slate-900">{p.name}</div>
+                          <div className="text-xs text-slate-500">{p.description}</div>
+                        </td>
+                        <td className="py-2.5 px-2">
+                          {p.item_type === 'SERVICE' ? (
+                            <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-slate-100 text-slate-600">
+                              Service
+                            </span>
+                          ) : !isTracked ? (
+                            <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-blue-50 text-blue-700">
+                              Untracked
+                            </span>
+                          ) : isOutOfStock ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 text-xs font-bold rounded-full bg-rose-100 text-rose-700">
+                              <AlertTriangle className="w-3 h-3" /> Out of Stock (0)
+                            </span>
+                          ) : isLowStock ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 text-xs font-bold rounded-full bg-amber-100 text-amber-800">
+                              Low Stock ({totalQty} left)
+                            </span>
+                          ) : (
+                            <span className="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-emerald-50 text-emerald-700">
+                              In Stock ({totalQty})
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-2 text-right font-bold">
+                          {editingPriceId === p.id ? (
+                            <div className="inline-flex items-center justify-end gap-1">
+                              <input
+                                type="number"
+                                min="0"
+                                step="any"
+                                autoFocus
+                                aria-label={`Unit price for ${p.name}`}
+                                value={editingPriceValue}
+                                onFocus={e => e.target.select()}
+                                onChange={e => setEditingPriceValue(e.target.value)}
+                                onKeyDown={e => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    handleSavePrice(p.id);
+                                  } else if (e.key === 'Escape') {
+                                    setEditingPriceId(null);
+                                  }
+                                }}
+                                className="w-24 border border-blue-400 rounded-lg px-2 py-1 text-xs text-right font-bold bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                              />
+                              <button
+                                type="button"
+                                disabled={savingPrice}
+                                onClick={() => handleSavePrice(p.id)}
+                                title="Save price"
+                                className="p-1.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={savingPrice}
+                                onClick={() => setEditingPriceId(null)}
+                                title="Cancel"
+                                className="p-1.5 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 disabled:opacity-40"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={isReadOnly}
+                              onClick={() => startEditingPrice(p)}
+                              title="Click to edit unit price"
+                              className="inline-flex items-center justify-end gap-1.5 hover:text-blue-600 transition disabled:hover:text-inherit"
+                            >
+                              <span>{Number(p.unit_price).toLocaleString()}</span>
+                              {!isReadOnly && <Pencil className="w-3 h-3 text-slate-400" />}
+                            </button>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-2 text-right text-xs text-slate-500">{p.tax_rate}%</td>
+                        <td className="py-2.5 px-2 text-right">
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            {editingPriceId !== p.id && (
+                              <button
+                                type="button"
+                                disabled={isReadOnly}
+                                onClick={() => startEditingPrice(p)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-800 transition disabled:opacity-40"
+                              >
+                                <Pencil className="w-3 h-3" /> Edit Price
+                              </button>
+                            )}
+                            {p.item_type === 'PRODUCT' && (
+                              <button
+                                type="button"
+                                disabled={isReadOnly}
+                                onClick={() => openRestockModal(p)}
+                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition disabled:opacity-40 ${
+                                  isOutOfStock
+                                    ? 'bg-rose-600 hover:bg-rose-700 text-white shadow-xs'
+                                    : 'bg-slate-100 hover:bg-slate-200 text-slate-800'
+                                }`}
+                              >
+                                <PackagePlus className="w-3.5 h-3.5" /> Restock
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={isReadOnly}
+                              onClick={() => handleDelete('products_services', p.id, p.name)}
+                              className="p-1.5 text-slate-400 hover:text-rose-600 disabled:opacity-30"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
       </div>
 
       {/* QUICK RESTOCK MODAL */}
