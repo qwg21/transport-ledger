@@ -68,7 +68,7 @@ export default function DocumentModal({
   const [draftRestored, setDraftRestored] = useState(false);
   const [draftHydrated, setDraftHydrated] = useState(false);
 
-  const draftKey = iashara_doc_draft_;
+  const draftKey = `biashara_doc_draft_${orgId}`;
 
   useEffect(() => {
     try {
