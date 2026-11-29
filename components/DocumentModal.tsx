@@ -12,7 +12,8 @@ import {
 import type { Customer, DocType, LineItem, Product, ProductVariant } from '@/lib/types';
 import { PlusCircle, X } from 'lucide-react';
 
-const EMPTY_LINE_ITEM: LineItem = { product_id: null, description: '', quantity: 1, unit_price: 0 };
+type DraftLineItem = LineItem & { qtyText: string };
+const EMPTY_LINE_ITEM: DraftLineItem = { product_id: null, description: '', quantity: 1, qtyText: '1', unit_price: 0 };
 
 const PAYMENT_METHODS = [
   'M-PESA',
@@ -59,11 +60,129 @@ export default function DocumentModal({
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerEmail, setCustomerEmail] = useState('');
   const [issueDate, setIssueDate] = useState(todayLocal);
-  const [lineItems, setLineItems] = useState<LineItem[]>([{ ...EMPTY_LINE_ITEM }]);
+  const [lineItems, setLineItems] = useState<DraftLineItem[]>([{ ...EMPTY_LINE_ITEM }]);
   const [payMethod, setPayMethod] = useState('M-PESA');
   const [paymentRef, setPaymentRef] = useState('');
   const [variants, setVariants] = useState<ProductVariant[]>([]);
   const [shortfalls, setShortfalls] = useState<ShortfallDraft[]>([]);
+  const [draftRestored, setDraftRestored] = useState(false);
+  const [draftHydrated, setDraftHydrated] = useState(false);
+
+  const draftKey = iashara_doc_draft_;
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(draftKey);
+      if (raw) {
+        const saved = JSON.parse(raw);
+        if (saved && typeof saved === 'object') {
+          if (saved.docType) setDocType(saved.docType);
+          if (typeof saved.selectedCustomerId === 'string') setSelectedCustomerId(saved.selectedCustomerId);
+          if (typeof saved.customerName === 'string') setCustomerName(saved.customerName);
+          if (typeof saved.customerPhone === 'string') setCustomerPhone(saved.customerPhone);
+          if (typeof saved.customerEmail === 'string') setCustomerEmail(saved.customerEmail);
+          if (typeof saved.issueDate === 'string' && saved.issueDate) setIssueDate(saved.issueDate);
+          if (typeof saved.payMethod === 'string' && saved.payMethod) setPayMethod(saved.payMethod);
+          if (typeof saved.paymentRef === 'string') setPaymentRef(saved.paymentRef);
+          if (Array.isArray(saved.lineItems) && saved.lineItems.length > 0) {
+            setLineItems(
+              saved.lineItems.map((li: Partial<DraftLineItem>) => {
+                const qty = Math.max(1, Number(li.quantity) || 1);
+                return {
+                  product_id: li.product_id ?? null,
+                  description: li.description ?? '',
+                  quantity: qty,
+                  qtyText: typeof li.qtyText === 'string' ? li.qtyText : String(qty),
+                  unit_price: Number(li.unit_price) || 0
+                };
+              })
+            );
+          }
+          const hasMeaningfulContent =
+            Boolean(saved.customerName?.trim()) ||
+            Boolean(saved.customerPhone?.trim()) ||
+            Boolean(saved.customerEmail?.trim()) ||
+            Boolean(saved.paymentRef?.trim()) ||
+            (Array.isArray(saved.lineItems) &&
+              saved.lineItems.some(
+                (li: Partial<DraftLineItem>) =>
+                  Boolean(li.description?.trim()) || Number(li.unit_price || 0) > 0 || Number(li.quantity || 1) > 1
+              ));
+          if (hasMeaningfulContent) setDraftRestored(true);
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    } finally {
+      setDraftHydrated(true);
+    }
+  }, [draftKey]);
+
+  useEffect(() => {
+    if (!draftHydrated) return;
+    try {
+      const hasMeaningfulContent =
+        Boolean(customerName.trim()) ||
+        Boolean(customerPhone.trim()) ||
+        Boolean(customerEmail.trim()) ||
+        Boolean(paymentRef.trim()) ||
+        lineItems.some(
+          li => Boolean(li.description.trim()) || Number(li.unit_price || 0) > 0 || li.quantity > 1
+        );
+      if (!hasMeaningfulContent) {
+        window.localStorage.removeItem(draftKey);
+        return;
+      }
+      window.localStorage.setItem(
+        draftKey,
+        JSON.stringify({
+          docType,
+          selectedCustomerId,
+          customerName,
+          customerPhone,
+          customerEmail,
+          issueDate,
+          lineItems,
+          payMethod,
+          paymentRef,
+          updatedAt: Date.now()
+        })
+      );
+    } catch {
+      // Ignore quota/private mode errors
+    }
+  }, [
+    draftHydrated,
+    draftKey,
+    docType,
+    selectedCustomerId,
+    customerName,
+    customerPhone,
+    customerEmail,
+    issueDate,
+    lineItems,
+    payMethod,
+    paymentRef
+  ]);
+
+  const handleClearDraft = () => {
+    try {
+      window.localStorage.removeItem(draftKey);
+    } catch {
+      // Ignore
+    }
+    setDocType(initialDocType);
+    setSelectedCustomerId('');
+    setCustomerName('');
+    setCustomerPhone('');
+    setCustomerEmail('');
+    setIssueDate(todayLocal());
+    setLineItems([{ ...EMPTY_LINE_ITEM }]);
+    setPayMethod('M-PESA');
+    setPaymentRef('');
+    setShortfalls([]);
+    setDraftRestored(false);
+  };
 
   useEffect(() => {
     let active = true;
@@ -333,6 +452,11 @@ export default function DocumentModal({
         }
       }
 
+      try {
+        window.localStorage.removeItem(draftKey);
+      } catch {
+        // Ignore
+      }
       onCreated();
       onClose();
     } finally {
@@ -343,7 +467,21 @@ export default function DocumentModal({
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
       <div className="bg-white rounded-2xl max-w-xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-3 shadow-xl">
-        <h3 className="text-lg font-bold">New Quote / Invoice / Receipt</h3>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-lg font-bold">New Quote / Invoice / Receipt</h3>
+          {draftRestored && (
+            <div className="flex items-center gap-2 bg-amber-50 border border-amber-200 text-amber-900 px-2.5 py-1 rounded-lg text-[11px] font-semibold">
+              <span>Draft restored</span>
+              <button
+                type="button"
+                onClick={handleClearDraft}
+                className="underline text-amber-800 hover:text-amber-950"
+              >
+                Clear
+              </button>
+            </div>
+          )}
+        </div>
         <form onSubmit={handleCreateDocument} className="space-y-3">
           <div className="grid grid-cols-2 gap-2">
             <select
@@ -457,14 +595,31 @@ export default function DocumentModal({
                   className="col-span-6 border border-slate-300 bg-white rounded-lg p-2 text-xs"
                 />
                 <input
-                  type="number"
-                  min="1"
-                  step="1"
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
                   required
                   placeholder="Qty"
-                  value={li.quantity}
-                  onChange={e => updateLineItem(idx, { quantity: Math.max(1, Number(e.target.value) || 1) })}
-                  className="col-span-2 border border-slate-300 bg-white rounded-lg p-2 text-xs text-center"
+                  aria-label="Quantity"
+                  value={li.qtyText}
+                  onFocus={e => e.target.select()}
+                  onChange={e => {
+                    const digits = e.target.value.replace(/[^0-9]/g, '');
+                    const parsed = parseInt(digits, 10);
+                    updateLineItem(idx, {
+                      qtyText: digits,
+                      quantity: !isNaN(parsed) && parsed > 0 ? parsed : 1
+                    });
+                  }}
+                  onBlur={() => {
+                    const parsed = parseInt(li.qtyText, 10);
+                    const safeQty = !isNaN(parsed) && parsed > 0 ? parsed : 1;
+                    updateLineItem(idx, {
+                      qtyText: String(safeQty),
+                      quantity: safeQty
+                    });
+                  }}
+                  className="col-span-2 border border-slate-300 bg-white rounded-lg p-2 text-xs text-center tabular-money"
                 />
                 <input
                   type="number"
