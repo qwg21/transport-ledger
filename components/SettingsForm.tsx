@@ -25,6 +25,7 @@ type Props = {
   onSaved: () => void;
   isIntelligencePlus?: boolean;
   hasRentalsAddon?: boolean;
+  hasTransportAddon?: boolean;
   currentUserId?: string;
   userEmail?: string;
   isReadOnly?: boolean;
@@ -37,6 +38,7 @@ export default function SettingsForm({
   onSaved,
   isIntelligencePlus = false,
   hasRentalsAddon = false,
+  hasTransportAddon = false,
   currentUserId,
   userEmail,
   isReadOnly = false
@@ -83,8 +85,14 @@ export default function SettingsForm({
   }, []);
 
   const isCaretaker = (org.role || '').toLowerCase() === 'caretaker';
+  const lowerRole = (org.role || '').toLowerCase();
+  const isOwnerOrAdmin = lowerRole === 'owner' || lowerRole === 'admin';
   const rentalsEnabled =
     hasRentalsAddon || Boolean(sub?.enabled_modules?.some(m => m.toUpperCase() === 'RENTALS'));
+  const transportEnabled =
+    hasTransportAddon ||
+    Boolean(sub?.transport_addon) ||
+    Boolean(sub?.enabled_modules?.some(m => m.toUpperCase() === 'TRANSPORT'));
 
   const activePlanRow = plans.find(p => p.plan === selectedPlan);
   const effectiveMonthly = activePlanRow
@@ -433,13 +441,14 @@ export default function SettingsForm({
         </div>
       </form>
 
-      {!isCaretaker && (
+      {isOwnerOrAdmin && (
         <TeamManagementSection
           orgId={org.id}
           userRole={org.role}
           currentUserId={currentUserId}
           isIntelligencePlus={isIntelligencePlus}
           hasRentalsAddon={rentalsEnabled}
+          hasTransportAddon={transportEnabled}
           isReadOnly={isReadOnly}
         />
       )}

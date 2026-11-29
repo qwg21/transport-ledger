@@ -1,10 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 
+const ALLOWED_INVITE_ROLES = [
+  'admin',
+  'accountant',
+  'driver',
+  'caretaker',
+  'staff',
+  'viewer'
+] as const;
+
+type InviteRole = (typeof ALLOWED_INVITE_ROLES)[number];
+
 type InviteBody = {
   orgId?: string;
   email?: string;
-  role?: 'admin' | 'staff' | 'viewer' | 'caretaker';
+  role?: InviteRole;
 };
 
 export async function POST(req: NextRequest) {
@@ -37,13 +48,12 @@ export async function POST(req: NextRequest) {
   const body = (await req.json()) as InviteBody;
   const orgId = body.orgId;
   const email = body.email?.trim().toLowerCase();
-  const role = body.role;
+  const role = body.role?.trim().toLowerCase() as InviteRole | undefined;
 
-  if (!orgId || !email || !role || !['admin', 'staff', 'viewer', 'caretaker'].includes(role)) {
+  if (!orgId || !email || !role || !ALLOWED_INVITE_ROLES.includes(role)) {
     return NextResponse.json({ error: 'Invalid invite details.' }, { status: 400 });
   }
 
-  // Uses userClient so PostgreSQL RLS enforces INTELLIGENCE+ and OWNER/ADMIN role
   const { error: insertErr } = await userClient.from('organization_invites').insert({
     org_id: orgId,
     email,

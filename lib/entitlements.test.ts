@@ -82,6 +82,57 @@ test('Starter + RENTALS grants caretaker operations but restricts caretaker role
   assert.equal(hasCapability(caretaker, 'core.team_roles'), false);
 });
 
+test('Accountant keeps enabled module access without team administration or approvals', () => {
+  const accountant = resolveEntitlements(
+    {
+      plan: 'INTELLIGENCE',
+      status: 'ACTIVE',
+      current_period_end: activePeriod,
+      enabled_modules: ['TRANSPORT', 'RENTALS']
+    },
+    'accountant',
+    '2026-11-23'
+  );
+  assert.equal(hasCapability(accountant, 'core.customers_manage'), true);
+  assert.equal(hasCapability(accountant, 'core.catalogue_manage'), true);
+  assert.equal(hasCapability(accountant, 'transport.trips'), true);
+  assert.equal(hasCapability(accountant, 'rentals.billing'), true);
+  assert.equal(hasCapability(accountant, 'core.team_roles'), false);
+  assert.equal(hasCapability(accountant, 'enterprise.approvals'), false);
+});
+
+test('Driver has only attachments, assigned-trip access, and transport cost capabilities', () => {
+  const driver = resolveEntitlements(
+    {
+      plan: 'INTELLIGENCE',
+      status: 'ACTIVE',
+      current_period_end: activePeriod,
+      enabled_modules: ['TRANSPORT']
+    },
+    'driver',
+    '2026-11-23'
+  );
+  assert.equal(hasCapability(driver, 'core.attachments'), true);
+  assert.equal(hasCapability(driver, 'transport.trips'), true);
+  assert.equal(hasCapability(driver, 'transport.fuel_maintenance'), true);
+  assert.equal(hasCapability(driver, 'transport.vehicles'), false);
+  assert.equal(hasCapability(driver, 'transport.drivers'), false);
+  assert.equal(hasCapability(driver, 'core.sales_documents'), false);
+});
+
+test('Viewer retains read capabilities but not role administration or master-data writes', () => {
+  const viewer = resolveEntitlements(
+    { plan: 'GROWTH', status: 'ACTIVE', current_period_end: activePeriod, enabled_modules: [] },
+    'viewer',
+    '2026-11-23'
+  );
+  assert.equal(hasCapability(viewer, 'core.customers'), true);
+  assert.equal(hasCapability(viewer, 'core.customers_manage'), false);
+  assert.equal(hasCapability(viewer, 'core.catalogue_manage'), false);
+  assert.equal(hasCapability(viewer, 'core.team_roles'), false);
+  assert.equal(hasCapability(viewer, 'enterprise.approvals'), false);
+});
+
 test('Intelligence + Transport gets BI & transport without inheriting retail SKU/stock screens', () => {
   const ent = resolveEntitlements(
     { plan: 'INTELLIGENCE', status: 'ACTIVE', current_period_end: activePeriod, enabled_modules: ['TRANSPORT'] },

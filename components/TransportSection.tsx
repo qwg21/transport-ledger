@@ -33,6 +33,7 @@ export interface Vehicle {
 
 export interface Driver {
   id: string;
+  user_id?: string | null;
   full_name: string;
   phone: string | null;
   license_no: string | null;
@@ -86,6 +87,7 @@ export type TransportTab = 'TRIPS' | 'FLEET' | 'DRIVERS' | 'COSTS';
 
 type Props = {
   orgId: string;
+  userRole: string;
   currency: string;
   customers: Customer[];
   docs: DocumentRecord[];
@@ -97,6 +99,12 @@ type Props = {
   onDownloadPdf?: (item: DocumentRecord) => void;
   onSharePdf?: (item: DocumentRecord) => void;
   onOpenReceipt?: (item: DocumentRecord) => void;
+};
+
+type TeamMember = {
+  user_id: string;
+  email: string;
+  role: string;
 };
 
 export type DriverComplianceResult = {
@@ -149,6 +157,7 @@ function evaluateDriverCompliance(d: Driver, todayIso: string): DriverCompliance
 
 export default function TransportSection({
   orgId,
+  userRole,
   currency,
   customers,
   docs,
@@ -161,8 +170,17 @@ export default function TransportSection({
   onSharePdf,
   onOpenReceipt
 }: Props) {
+  const normalizedRole = userRole.trim().toLowerCase();
+  const isDriver = normalizedRole === 'driver';
+  const canManageDriverAssignments =
+    !isReadOnly && ['owner', 'admin', 'accountant'].includes(normalizedRole);
+  const canManageTransport = !isReadOnly && !isDriver;
   const [internalTab, setInternalTab] = useState<TransportTab>('TRIPS');
-  const tab = activeTab ?? internalTab;
+  const requestedTab = activeTab ?? internalTab;
+  const tab =
+    isDriver && requestedTab !== 'TRIPS' && requestedTab !== 'COSTS'
+      ? 'TRIPS'
+      : requestedTab;
   const setTab = (next: TransportTab) => {
     setInternalTab(next);
     onTabChange?.(next);
@@ -170,6 +188,7 @@ export default function TransportSection({
 
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [drivers, setDrivers] = useState<Driver[]>([]);
+  const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
   const [trips, setTrips] = useState<Trip[]>([]);
   const [costs, setCosts] = useState<VehicleCost[]>([]);
   const [billingTripId, setBillingTripId] = useState<string | null>(null);
@@ -186,6 +205,7 @@ export default function TransportSection({
   // Driver KYC & PSV form
   const [driverName, setDriverName] = useState('');
   const [driverPhone, setDriverPhone] = useState('');
+  const [driverUserId, setDriverUserId] = useState('');
   const [driverNationalId, setDriverNationalId] = useState('');
   const [driverKraPin, setDriverKraPin] = useState('');
   const [licenseNo, setLicenseNo] = useState('');
@@ -201,6 +221,14 @@ export default function TransportSection({
   // Inline Driver KYC edit state
   const [editingDriverId, setEditingDriverId] = useState<string | null>(null);
   const [editDriverForm, setEditDriverForm] = useState<Partial<Driver>>({});
+  const driverAccounts = useMemo(
+    () => teamMembers.filter(member => member.role.toLowerCase() === 'driver'),
+    [teamMembers]
+  );
+  const linkedDriverUserIds = useMemo(
+    () => new Set(drivers.map(driver => driver.user_id).filter((id): id is string => Boolean(id))),
+    [drivers]
+  );
 
   // Trip form (matches shared public.customers schema)
   const [tripDate, setTripDate] = useState(todayLocal);
@@ -223,6 +251,8 @@ export default function TransportSection({
   const [costType, setCostType] = useState<VehicleCost['cost_type']>('FUEL');
   const [costAmount, setCostAmount] = useState('');
   const [costVendor, setCostVendor] = useState('');
+  const effectiveCostType =
+    isDriver && costType !== 'FUEL' && costType !== 'OTHER' ? 'FUEL' : costType;
 
   const loadData = useCallback(async () => {
     const [vRes, dRes, tRes, cRes] = await Promise.all([
@@ -231,17 +261,28 @@ export default function TransportSection({
       supabase.from('trips').select('*').eq('org_id', orgId).order('trip_date', { ascending: false }).limit(50),
       supabase.from('vehicle_costs').select('*').eq('org_id', orgId).order('cost_date', { ascending: false }).limit(50)
     ]);
-    const { data: orgRow } = await supabase
-      .from('organizations')
-      .select('booking_api_key')
-      .eq('id', orgId)
-      .maybeSingle();
-    setBookingKey((orgRow as { booking_api_key?: string | null } | null)?.booking_api_key ?? null);
+    if (isDriver) {
+      setBookingKey(null);
+    } else {
+      const { data: orgRow } = await supabase
+        .from('organizations')
+        .select('booking_api_key')
+        .eq('id', orgId)
+        .maybeSingle();
+      setBookingKey((orgRow as { booking_api_key?: string | null } | null)?.booking_api_key ?? null);
+    }
     if (!vRes.error) setVehicles((vRes.data as Vehicle[] | null) ?? []);
     if (!dRes.error) setDrivers((dRes.data as Driver[] | null) ?? []);
     if (!tRes.error) setTrips((tRes.data as Trip[] | null) ?? []);
     if (!cRes.error) setCosts((cRes.data as VehicleCost[] | null) ?? []);
-  }, [orgId]);
+    if (canManageDriverAssignments) {
+      const { data, error } = await supabase.rpc('list_org_team', { p_org_id: orgId });
+      if (error) setErrorMsg(error.message);
+      else setTeamMembers((data as TeamMember[] | null) ?? []);
+    } else {
+      setTeamMembers([]);
+    }
+  }, [canManageDriverAssignments, isDriver, orgId]);
 
   useEffect(() => {
     let active = true;
@@ -252,23 +293,30 @@ export default function TransportSection({
         supabase.from('trips').select('*').eq('org_id', orgId).order('trip_date', { ascending: false }).limit(50),
         supabase.from('vehicle_costs').select('*').eq('org_id', orgId).order('cost_date', { ascending: false }).limit(50)
       ]);
-      const { data: orgRow } = await supabase
-        .from('organizations')
-        .select('booking_api_key')
-        .eq('id', orgId)
-        .maybeSingle();
+      const teamRes = canManageDriverAssignments
+        ? await supabase.rpc('list_org_team', { p_org_id: orgId })
+        : null;
+      const orgRow = isDriver
+        ? null
+        : await supabase
+            .from('organizations')
+            .select('booking_api_key')
+            .eq('id', orgId)
+            .maybeSingle();
       if (!active) return;
-      setBookingKey((orgRow as { booking_api_key?: string | null } | null)?.booking_api_key ?? null);
+      setBookingKey((orgRow?.data as { booking_api_key?: string | null } | null)?.booking_api_key ?? null);
       if (!vRes.error) setVehicles((vRes.data as Vehicle[] | null) ?? []);
       if (!dRes.error) setDrivers((dRes.data as Driver[] | null) ?? []);
       if (!tRes.error) setTrips((tRes.data as Trip[] | null) ?? []);
       if (!cRes.error) setCosts((cRes.data as VehicleCost[] | null) ?? []);
+      if (teamRes?.error) setErrorMsg(teamRes.error.message);
+      else setTeamMembers((teamRes?.data as TeamMember[] | null) ?? []);
     }
     init();
     return () => {
       active = false;
     };
-  }, [orgId]);
+  }, [canManageDriverAssignments, isDriver, orgId]);
 
   const vehicleMap = useMemo(() => new Map(vehicles.map(v => [v.id, v])), [vehicles]);
   const driverMap = useMemo(() => new Map(drivers.map(d => [d.id, d])), [drivers]);
@@ -346,6 +394,7 @@ export default function TransportSection({
     setErrorMsg(null);
     const { error } = await supabase.from('drivers').insert({
       org_id: orgId,
+      user_id: canManageDriverAssignments ? driverUserId || null : null,
       full_name: driverName.trim(),
       phone: driverPhone.trim() || null,
       national_id_no: driverNationalId.trim() || null,
@@ -366,6 +415,7 @@ export default function TransportSection({
     }
     setDriverName('');
     setDriverPhone('');
+    setDriverUserId('');
     setDriverNationalId('');
     setDriverKraPin('');
     setLicenseNo('');
@@ -392,6 +442,7 @@ export default function TransportSection({
       .update({
         full_name: (editDriverForm.full_name || '').trim(),
         phone: (editDriverForm.phone || '').trim() || null,
+        ...(canManageDriverAssignments ? { user_id: editDriverForm.user_id || null } : {}),
         national_id_no: (editDriverForm.national_id_no || '').trim() || null,
         kra_pin: (editDriverForm.kra_pin || '').trim().toUpperCase() || null,
         license_no: (editDriverForm.license_no || '').trim().toUpperCase() || null,
@@ -454,6 +505,10 @@ export default function TransportSection({
   const handleAddTrip = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    if (isDriver) {
+      setErrorMsg('Driver accounts cannot schedule trips.');
+      return;
+    }
 
     if (tripDriverId) {
       const assignedDriver = driverMap.get(tripDriverId);
@@ -537,7 +592,7 @@ export default function TransportSection({
   };
 
   const handleCreateTripDocument = async (trip: Trip, docType: 'QUOTE' | 'INVOICE') => {
-    if (isReadOnly || billingTripId) return;
+    if (isReadOnly || isDriver || billingTripId) return;
     const fare = Number(trip.agreed_fare || 0);
     if (fare <= 0) {
       setErrorMsg(`Set an agreed fare greater than 0 on ${trip.trip_code} before creating a ${docType.toLowerCase()}.`);
@@ -636,12 +691,16 @@ export default function TransportSection({
   const handleAddCost = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    if (isDriver && !costTripId) {
+      setErrorMsg('Drivers can only log fuel or other costs against an assigned trip.');
+      return;
+    }
     const { error } = await supabase.from('vehicle_costs').insert({
       org_id: orgId,
       cost_date: costDate,
       vehicle_id: costVehicleId || null,
       trip_id: costTripId || null,
-      cost_type: costType,
+      cost_type: effectiveCostType,
       amount_kes: Number(costAmount),
       vendor: costVendor.trim() || null
     });
@@ -810,44 +869,64 @@ export default function TransportSection({
     return <span className="text-slate-400">-</span>;
   };
 
+  const transportTabs: { id: TransportTab; label: string; icon: typeof MapPin }[] = isDriver
+    ? [
+        { id: 'TRIPS', label: 'Assigned Trips', icon: MapPin },
+        { id: 'COSTS', label: 'Fuel & Costs', icon: Fuel }
+      ]
+    : [
+        { id: 'TRIPS', label: 'Trips & Charters', icon: MapPin },
+        { id: 'FLEET', label: 'Fleet Vehicles', icon: Truck },
+        { id: 'DRIVERS', label: 'Drivers', icon: Users },
+        { id: 'COSTS', label: 'Fuel & Maintenance', icon: Fuel }
+      ];
+
   return (
     <div className="space-y-5">
       {/* KPI Strip */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-        <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-4">
-          <p className="text-xs text-slate-500">Fleet Vehicles</p>
-          <p className="text-xl sm:text-2xl font-bold text-slate-900 mt-1">{kpis.vehicles}</p>
+      {isDriver ? (
+        <div className="grid grid-cols-2 gap-3">
+          <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-4">
+            <p className="text-xs text-slate-500">Assigned Trips</p>
+            <p className="text-xl sm:text-2xl font-bold text-slate-900 mt-1">{kpis.trips}</p>
+          </div>
+          <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-4">
+            <p className="text-xs text-slate-500">Trip-linked Costs</p>
+            <p className="text-base sm:text-lg font-bold text-rose-600 mt-1">
+              {currency} {kpis.totalCosts.toLocaleString()}
+            </p>
+          </div>
         </div>
-        <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-4">
-          <p className="text-xs text-slate-500">Active Drivers</p>
-          <p className="text-xl sm:text-2xl font-bold text-slate-900 mt-1">{kpis.drivers}</p>
+      ) : (
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+          <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-4">
+            <p className="text-xs text-slate-500">Fleet Vehicles</p>
+            <p className="text-xl sm:text-2xl font-bold text-slate-900 mt-1">{kpis.vehicles}</p>
+          </div>
+          <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-4">
+            <p className="text-xs text-slate-500">Active Drivers</p>
+            <p className="text-xl sm:text-2xl font-bold text-slate-900 mt-1">{kpis.drivers}</p>
+          </div>
+          <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-4">
+            <p className="text-xs text-slate-500">Trips ({kpis.trips})</p>
+            <p className="text-base sm:text-lg font-bold text-blue-600 mt-1">{currency} {kpis.totalFares.toLocaleString()}</p>
+          </div>
+          <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-4">
+            <p className="text-xs text-slate-500">Fuel &amp; Fleet Costs</p>
+            <p className="text-base sm:text-lg font-bold text-rose-600 mt-1">{currency} {kpis.totalCosts.toLocaleString()}</p>
+          </div>
+          <div className="col-span-2 md:col-span-1 bg-slate-900 text-white rounded-2xl p-3.5 sm:p-4">
+            <p className="text-xs text-slate-300">Net Fleet Margin</p>
+            <p className={`text-base sm:text-lg font-bold mt-1 ${kpis.margin >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+              {currency} {kpis.margin.toLocaleString()}
+            </p>
+          </div>
         </div>
-        <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-4">
-          <p className="text-xs text-slate-500">Trips ({kpis.trips})</p>
-          <p className="text-base sm:text-lg font-bold text-blue-600 mt-1">{currency} {kpis.totalFares.toLocaleString()}</p>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-4">
-          <p className="text-xs text-slate-500">Fuel &amp; Fleet Costs</p>
-          <p className="text-base sm:text-lg font-bold text-rose-600 mt-1">{currency} {kpis.totalCosts.toLocaleString()}</p>
-        </div>
-        <div className="col-span-2 md:col-span-1 bg-slate-900 text-white rounded-2xl p-3.5 sm:p-4">
-          <p className="text-xs text-slate-300">Net Fleet Margin</p>
-          <p className={`text-base sm:text-lg font-bold mt-1 ${kpis.margin >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-            {currency} {kpis.margin.toLocaleString()}
-          </p>
-        </div>
-      </div>
+      )}
 
       {/* Sub-navigation */}
       <div className="flex gap-2 overflow-x-auto pb-1">
-        {(
-          [
-            { id: 'TRIPS', label: 'Trips & Charters', icon: MapPin },
-            { id: 'FLEET', label: 'Fleet Vehicles', icon: Truck },
-            { id: 'DRIVERS', label: 'Drivers', icon: Users },
-            { id: 'COSTS', label: 'Fuel & Maintenance', icon: Fuel }
-          ] as const
-        ).map(t => {
+        {transportTabs.map(t => {
           const Icon = t.icon;
           return (
             <button
@@ -872,16 +951,16 @@ export default function TransportSection({
         <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-bold text-slate-900">Trips &amp; Charters</h3>
-            <button
+            {!isDriver && <button
               type="button"
               onClick={() => setShowWebhookInfo(v => !v)}
               className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold"
             >
               {showWebhookInfo ? 'Hide Website API' : 'Connect Website Bookings'}
-            </button>
+            </button>}
           </div>
 
-          {showWebhookInfo && (
+          {!isDriver && showWebhookInfo && (
             <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-xs space-y-2">
               <div className="font-semibold text-slate-800">Website Booking Webhook (Per-Business Key)</div>
               <div className="text-slate-600">
@@ -910,7 +989,7 @@ export default function TransportSection({
               </div>
             </div>
           )}
-          {!isReadOnly && (
+          {!isReadOnly && !isDriver && (
             <form onSubmit={handleAddTrip} className="space-y-2.5">
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2.5">
                 <input type="date" required value={tripDate} onChange={e => setTripDate(e.target.value)} className="w-full border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs" />
@@ -992,10 +1071,12 @@ export default function TransportSection({
                         </div>
                       )}
                     </div>
-                    <div className="text-right">
-                      <div className="font-bold text-slate-900">{currency} {Number(t.agreed_fare).toLocaleString()}</div>
-                      <div className="text-rose-600">Cost: {currency} {tripCost.toLocaleString()}</div>
-                    </div>
+                    {!isDriver && (
+                      <div className="text-right">
+                        <div className="font-bold text-slate-900">{currency} {Number(t.agreed_fare).toLocaleString()}</div>
+                        <div className="text-rose-600">Cost: {currency} {tripCost.toLocaleString()}</div>
+                      </div>
+                    )}
                   </div>
                   <div>
                     <div className="font-semibold text-slate-800">{t.client_name}</div>
@@ -1006,7 +1087,7 @@ export default function TransportSection({
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
                     <select
-                      disabled={isReadOnly}
+                      disabled={isReadOnly || isDriver}
                       value={t.status}
                       onChange={e => handleTripStatus(t.id, e.target.value as Trip['status'])}
                       className="border border-slate-200 rounded-lg px-2 py-1.5 text-xs bg-white font-semibold"
@@ -1017,7 +1098,7 @@ export default function TransportSection({
                       <option value="COMPLETED">COMPLETED</option>
                       <option value="CANCELLED">CANCELLED</option>
                     </select>
-                    <div>{renderTripBilling(t)}</div>
+                    {!isDriver && <div>{renderTripBilling(t)}</div>}
                   </div>
                 </div>
               );
@@ -1033,9 +1114,9 @@ export default function TransportSection({
                   <th className="py-2 px-2">Date / Code</th>
                   <th className="py-2 px-2">Client &amp; Route</th>
                   <th className="py-2 px-2">Vehicle / Driver</th>
-                  <th className="py-2 px-2">Fare &amp; Costs</th>
+                  {!isDriver && <th className="py-2 px-2">Fare &amp; Costs</th>}
                   <th className="py-2 px-2">Status</th>
-                  <th className="py-2 px-2">Billing, PDF &amp; Receipt</th>
+                  {!isDriver && <th className="py-2 px-2">Billing, PDF &amp; Receipt</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -1067,13 +1148,15 @@ export default function TransportSection({
                         <div>{v ? v.registration_no : '-'}</div>
                         <div className="text-slate-400">{d ? d.full_name : '-'}</div>
                       </td>
-                      <td className="py-2.5 px-2">
-                        <div className="font-semibold text-slate-900">{currency} {Number(t.agreed_fare).toLocaleString()}</div>
-                        <div className="text-rose-600">Cost: {currency} {tripCost.toLocaleString()}</div>
-                      </td>
+                      {!isDriver && (
+                        <td className="py-2.5 px-2">
+                          <div className="font-semibold text-slate-900">{currency} {Number(t.agreed_fare).toLocaleString()}</div>
+                          <div className="text-rose-600">Cost: {currency} {tripCost.toLocaleString()}</div>
+                        </td>
+                      )}
                       <td className="py-2.5 px-2">
                         <select
-                          disabled={isReadOnly}
+                          disabled={isReadOnly || isDriver}
                           value={t.status}
                           onChange={e => handleTripStatus(t.id, e.target.value as Trip['status'])}
                           className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white font-semibold"
@@ -1085,11 +1168,11 @@ export default function TransportSection({
                           <option value="CANCELLED">CANCELLED</option>
                         </select>
                       </td>
-                      <td className="py-2.5 px-2">{renderTripBilling(t)}</td>
+                      {!isDriver && <td className="py-2.5 px-2">{renderTripBilling(t)}</td>}
                     </tr>
                   );
                 })}
-                {trips.length === 0 && <tr><td colSpan={6} className="py-4 text-slate-400">No trips scheduled yet.</td></tr>}
+                {trips.length === 0 && <tr><td colSpan={isDriver ? 4 : 6} className="py-4 text-slate-400">No trips scheduled yet.</td></tr>}
               </tbody>
             </table>
           </div>
@@ -1097,10 +1180,10 @@ export default function TransportSection({
       )}
 
       {/* FLEET */}
-      {tab === 'FLEET' && (
+      {tab === 'FLEET' && !isDriver && (
         <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-4">
           <h3 className="text-sm font-bold text-slate-900">Fleet Registry &amp; Vehicle Unit Economics</h3>
-          {!isReadOnly && (
+          {canManageTransport && (
             <form onSubmit={handleAddVehicle} className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-2.5">
               <input type="text" required placeholder="Reg No (e.g. KDK 123A)" value={regNo} onChange={e => setRegNo(e.target.value)} className="w-full border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs uppercase" />
               <input type="text" required placeholder="Make & Model (e.g. Toyota Noah)" value={makeModel} onChange={e => setMakeModel(e.target.value)} className="w-full border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs" />
@@ -1130,7 +1213,7 @@ export default function TransportSection({
                       <div className="text-slate-500">{v.make_model} ({v.vehicle_type})</div>
                     </div>
                     <select
-                      disabled={isReadOnly}
+                      disabled={!canManageTransport}
                       value={v.status}
                       onChange={e => handleVehicleStatus(v.id, e.target.value as Vehicle['status'])}
                       className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white font-semibold"
@@ -1193,7 +1276,7 @@ export default function TransportSection({
                       </td>
                       <td className="py-2.5 px-2">
                         <select
-                          disabled={isReadOnly}
+                          disabled={!canManageTransport}
                           value={v.status}
                           onChange={e => handleVehicleStatus(v.id, e.target.value as Vehicle['status'])}
                           className="border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white font-semibold"
@@ -1214,7 +1297,7 @@ export default function TransportSection({
       )}
 
       {/* DRIVERS */}
-      {tab === 'DRIVERS' && (() => {
+      {tab === 'DRIVERS' && !isDriver && (() => {
         const today = todayLocal();
         const complianceStats = drivers.reduce(
           (acc, d) => {
@@ -1255,7 +1338,7 @@ export default function TransportSection({
                 <p className="text-xs text-slate-500">NTSA Driving License, PSV Badge, Good Conduct &amp; Identity Verification</p>
               </div>
 
-              {!isReadOnly && (
+              {canManageTransport && (
                 <form onSubmit={handleAddDriver} className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 sm:p-4 space-y-3">
                   <p className="text-xs font-bold text-slate-700 uppercase tracking-wide">Onboard New Driver (KYC &amp; PSV)</p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2.5">
@@ -1263,6 +1346,14 @@ export default function TransportSection({
                     <input type="text" placeholder="Phone (+254...)" value={driverPhone} onChange={e => setDriverPhone(e.target.value)} className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs" />
                     <input type="text" placeholder="National ID / Passport No." value={driverNationalId} onChange={e => setDriverNationalId(e.target.value)} className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs" />
                     <input type="text" placeholder="KRA PIN (e.g. A001234567Z)" value={driverKraPin} onChange={e => setDriverKraPin(e.target.value)} className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs uppercase" />
+                    {canManageDriverAssignments && (
+                      <select value={driverUserId} onChange={e => setDriverUserId(e.target.value)} className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs">
+                        <option value="">No linked driver login</option>
+                        {driverAccounts.filter(member => !linkedDriverUserIds.has(member.user_id)).map(member => (
+                          <option key={member.user_id} value={member.user_id}>{member.email}</option>
+                        ))}
+                      </select>
+                    )}
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2.5">
                     <input type="text" placeholder="NTSA DL Number" value={licenseNo} onChange={e => setLicenseNo(e.target.value)} className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs uppercase" />
@@ -1332,7 +1423,7 @@ export default function TransportSection({
                                 {d.kra_pin ? ` · KRA: ${d.kra_pin}` : ''}
                               </p>
                             </div>
-                            {!isReadOnly && (
+                            {canManageTransport && (
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <button type="button" onClick={() => handleToggleDriverKyc(d)} className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border ${d.kyc_verified ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}>
                                   {d.kyc_verified ? 'Verified' : 'Verify KYC'}
@@ -1365,6 +1456,20 @@ export default function TransportSection({
                             <input type="text" value={editDriverForm.national_id_no || ''} onChange={e => setEditDriverForm(v => ({ ...v, national_id_no: e.target.value }))} className="w-full border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs" placeholder="National ID / Passport" />
                             <input type="text" value={editDriverForm.kra_pin || ''} onChange={e => setEditDriverForm(v => ({ ...v, kra_pin: e.target.value }))} className="w-full border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs uppercase" placeholder="KRA PIN" />
                           </div>
+                          {canManageDriverAssignments && (
+                            <select
+                              value={editDriverForm.user_id || ''}
+                              onChange={e => setEditDriverForm(v => ({ ...v, user_id: e.target.value || null }))}
+                              className="w-full border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs bg-white"
+                            >
+                              <option value="">No linked driver login</option>
+                              {driverAccounts
+                                .filter(member => !linkedDriverUserIds.has(member.user_id) || member.user_id === editDriverForm.user_id)
+                                .map(member => (
+                                  <option key={member.user_id} value={member.user_id}>{member.email}</option>
+                                ))}
+                            </select>
+                          )}
                           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2.5">
                             <input type="text" value={editDriverForm.license_no || ''} onChange={e => setEditDriverForm(v => ({ ...v, license_no: e.target.value }))} className="w-full border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs uppercase" placeholder="NTSA DL Number" />
                             <input type="text" value={editDriverForm.dl_classes || ''} onChange={e => setEditDriverForm(v => ({ ...v, dl_classes: e.target.value }))} className="w-full border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs uppercase" placeholder="DL Classes" />
@@ -1406,24 +1511,39 @@ export default function TransportSection({
       {/* FUEL & MAINTENANCE COSTS */}
       {tab === 'COSTS' && (
         <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-4">
-          <h3 className="text-sm font-bold text-slate-900">Fuel, Maintenance &amp; Trip Costs (Auto-posts to Core GL)</h3>
+          <h3 className="text-sm font-bold text-slate-900">
+            {isDriver ? 'Fuel & Assigned Trip Costs' : 'Fuel, Maintenance & Trip Costs (Auto-posts to Core GL)'}
+          </h3>
           {!isReadOnly && (
             <form onSubmit={handleAddCost} className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-6 gap-2.5">
               <input type="date" required value={costDate} onChange={e => setCostDate(e.target.value)} className="w-full border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs" />
-              <select value={costType} onChange={e => setCostType(e.target.value as VehicleCost['cost_type'])} className="w-full border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs bg-white">
+              <select value={effectiveCostType} onChange={e => setCostType(e.target.value as VehicleCost['cost_type'])} className="w-full border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs bg-white">
                 <option value="FUEL">Fuel</option>
-                <option value="MAINTENANCE">Maintenance</option>
-                <option value="TOLL">Toll / Parking</option>
-                <option value="DRIVER_ALLOWANCE">Driver Allowance</option>
-                <option value="INSURANCE">Insurance</option>
+                {!isDriver && (
+                  <>
+                    <option value="MAINTENANCE">Maintenance</option>
+                    <option value="TOLL">Toll / Parking</option>
+                    <option value="DRIVER_ALLOWANCE">Driver Allowance</option>
+                    <option value="INSURANCE">Insurance</option>
+                  </>
+                )}
                 <option value="OTHER">Other</option>
               </select>
               <select value={costVehicleId} onChange={e => setCostVehicleId(e.target.value)} className="w-full border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs bg-white">
                 <option value="">Vehicle (Optional)</option>
                 {vehicles.map(v => <option key={v.id} value={v.id}>{v.registration_no}</option>)}
               </select>
-              <select value={costTripId} onChange={e => setCostTripId(e.target.value)} className="w-full border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs bg-white">
-                <option value="">Trip (Optional)</option>
+              <select
+                required={isDriver}
+                value={costTripId}
+                onChange={e => {
+                  setCostTripId(e.target.value);
+                  const selectedTrip = trips.find(trip => trip.id === e.target.value);
+                  if (selectedTrip?.vehicle_id) setCostVehicleId(selectedTrip.vehicle_id);
+                }}
+                className="w-full border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs bg-white"
+              >
+                <option value="">{isDriver ? 'Select Assigned Trip *' : 'Trip (Optional)'}</option>
                 {trips.map(t => <option key={t.id} value={t.id}>{t.trip_code} ({t.client_name})</option>)}
               </select>
               <input type="number" required min="1" step="0.01" placeholder={`Amount (${currency})`} value={costAmount} onChange={e => setCostAmount(e.target.value)} className="w-full border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs" />

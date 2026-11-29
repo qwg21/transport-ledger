@@ -24,16 +24,19 @@ type Props = {
   currentUserId?: string;
   isIntelligencePlus: boolean;
   hasRentalsAddon?: boolean;
+  hasTransportAddon?: boolean;
   isReadOnly?: boolean;
 };
 
-type InviteRoleValue = 'admin' | 'staff' | 'viewer' | 'caretaker';
+type InviteRoleValue = 'admin' | 'accountant' | 'driver' | 'caretaker' | 'staff' | 'viewer';
 
 const ALL_INVITE_ROLES: { value: InviteRoleValue; label: string }[] = [
-  { value: 'admin', label: 'Admin — Full access & team management' },
-  { value: 'staff', label: 'Staff — Create invoices, receipts & expenses' },
-  { value: 'viewer', label: 'Viewer — Read-only reports & documents' },
-  { value: 'caretaker', label: 'Caretaker — Manage properties, tenants & bills' }
+  { value: 'admin', label: 'Admin - Full access across all modules & team' },
+  { value: 'accountant', label: 'Accountant - Module books, billing, tax & GL statements' },
+  { value: 'driver', label: 'Driver - Assigned trips, vehicle & fuel receipts' },
+  { value: 'caretaker', label: 'Caretaker - Properties, tenants & monthly bills' },
+  { value: 'staff', label: 'Staff - Operational invoices, receipts & expenses' },
+  { value: 'viewer', label: 'Viewer - Read-only reports & documents' }
 ];
 
 export default function TeamManagementSection({
@@ -42,6 +45,7 @@ export default function TeamManagementSection({
   currentUserId,
   isIntelligencePlus,
   hasRentalsAddon = false,
+  hasTransportAddon = false,
   isReadOnly = false
 }: Props) {
   const [members, setMembers] = useState<TeamMember[]>([]);
@@ -49,20 +53,23 @@ export default function TeamManagementSection({
   const [inviteEmail, setInviteEmail] = useState('');
 
   const availableRoles = useMemo(() => {
-    if (isIntelligencePlus) {
-      return hasRentalsAddon
-        ? ALL_INVITE_ROLES
-        : ALL_INVITE_ROLES.filter(r => r.value !== 'caretaker');
-    }
-    if (hasRentalsAddon) {
-      return ALL_INVITE_ROLES.filter(r => r.value === 'caretaker');
-    }
-    return [];
-  }, [isIntelligencePlus, hasRentalsAddon]);
+    const moduleFiltered = ALL_INVITE_ROLES.filter(r => {
+      if (r.value === 'caretaker' && !hasRentalsAddon) return false;
+      if (r.value === 'driver' && !hasTransportAddon) return false;
+      return true;
+    });
 
-  const [inviteRole, setInviteRole] = useState<InviteRoleValue>(
-    !isIntelligencePlus && hasRentalsAddon ? 'caretaker' : 'staff'
-  );
+    if (isIntelligencePlus) {
+      return moduleFiltered;
+    }
+    return moduleFiltered.filter(
+      r =>
+        (hasRentalsAddon && r.value === 'caretaker') ||
+        (hasTransportAddon && r.value === 'driver')
+    );
+  }, [isIntelligencePlus, hasRentalsAddon, hasTransportAddon]);
+
+  const [inviteRole, setInviteRole] = useState<InviteRoleValue>('accountant');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isBusy, setIsBusy] = useState(false);
@@ -73,7 +80,7 @@ export default function TeamManagementSection({
   }, [availableRoles, inviteRole]);
 
   const canManage =
-    (isIntelligencePlus || hasRentalsAddon) &&
+    (isIntelligencePlus || hasRentalsAddon || hasTransportAddon) &&
     !isReadOnly &&
     ['owner', 'admin'].includes((userRole || '').toLowerCase());
 
@@ -231,9 +238,7 @@ export default function TeamManagementSection({
             Team &amp; Role Access
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
-            {hasRentalsAddon && !isIntelligencePlus
-              ? 'Invite your property caretaker to manage house numbers, tenants, water readings, and bills.'
-              : 'Invite caretakers, accountants, clerks, or managers to collaborate on this workspace.'}
+            Assign module-scoped roles. Owners &amp; Admins hold full access across every module.
           </p>
         </div>
         <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 uppercase">
@@ -241,7 +246,7 @@ export default function TeamManagementSection({
         </span>
       </div>
 
-      {!isIntelligencePlus && !hasRentalsAddon && (
+      {!isIntelligencePlus && !hasRentalsAddon && !hasTransportAddon && (
         <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800">
           Multi-user team invites and role controls require the <strong>INTELLIGENCE</strong> plan.
         </div>
@@ -323,16 +328,17 @@ export default function TeamManagementSection({
                     </span>
                   ) : (
                     <>
-                      {isIntelligencePlus ? (
+                      {availableRoles.length > 0 ? (
                         <select
                           value={member.role.toLowerCase()}
                           onChange={e => handleRoleChange(member.user_id, e.target.value)}
                           className="border border-slate-300 rounded-lg px-2 py-1 text-xs bg-white uppercase font-medium"
                         >
-                          <option value="admin">ADMIN</option>
-                          <option value="staff">STAFF</option>
-                          <option value="viewer">VIEWER</option>
-                          {hasRentalsAddon && <option value="caretaker">CARETAKER</option>}
+                          {availableRoles.map(r => (
+                            <option key={r.value} value={r.value}>
+                              {r.value.toUpperCase()}
+                            </option>
+                          ))}
                         </select>
                       ) : (
                         <span className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 uppercase">

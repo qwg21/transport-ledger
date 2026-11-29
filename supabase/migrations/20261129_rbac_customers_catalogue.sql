@@ -8,7 +8,7 @@ SET search_path = public
 AS $$
   SELECT EXISTS (
     SELECT 1
-    FROM public.org_members m
+    FROM public.organization_members m
     WHERE m.org_id = target_org_id
       AND m.user_id = auth.uid()
       AND lower(coalesce(m.role, '')) IN ('owner', 'accountant', 'admin')

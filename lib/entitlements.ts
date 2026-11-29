@@ -98,7 +98,9 @@ export function resolveEntitlements(
 
   const entitled = new Set<CapabilityKey>([
     'core.customers',
+    'core.customers_manage',
     'core.catalogue',
+    'core.catalogue_manage',
     'core.sales_documents',
     'core.expenses',
     'core.basic_reports'
@@ -182,23 +184,34 @@ export function resolveEntitlements(
     if (val === false) enabled.delete(cap);
   }
 
-  // Permitted state (user role within the org)
+  // Permitted state (user role within the org — module-scoped)
   const permitted = new Set<CapabilityKey>(enabled);
-  const lowerRole = (role || 'member').toLowerCase();
-  const canEditMasterData =
-    lowerRole === 'owner' || lowerRole === 'accountant' || lowerRole === 'admin';
+  const lowerRole = (role || 'member').trim().toLowerCase();
+  const isOwnerOrAdmin = lowerRole === 'owner' || lowerRole === 'admin';
+  const canEditMasterData = isOwnerOrAdmin || lowerRole === 'accountant';
+
   if (!canEditMasterData) {
     permitted.delete('core.customers_manage');
     permitted.delete('core.catalogue_manage');
   }
+
+  if (!isOwnerOrAdmin) {
+    permitted.delete('core.team_roles');
+    permitted.delete('enterprise.approvals');
+  }
+
   if (lowerRole === 'driver') {
+    const driverAllowed = new Set<CapabilityKey>([
+      'core.attachments',
+      'transport.trips',
+      'transport.fuel_maintenance'
+    ]);
     for (const cap of Array.from(permitted)) {
-      if (!cap.startsWith('transport.trips') && !cap.startsWith('transport.fuel_maintenance')) {
+      if (!driverAllowed.has(cap)) {
         permitted.delete(cap);
       }
     }
-  }
-  if (lowerRole === 'caretaker') {
+  } else if (lowerRole === 'caretaker') {
     const caretakerAllowed = new Set<CapabilityKey>([
       'core.customers',
       'core.expenses',
@@ -212,6 +225,9 @@ export function resolveEntitlements(
         permitted.delete(cap);
       }
     }
+  } else if (lowerRole === 'viewer') {
+    permitted.delete('core.customers_manage');
+    permitted.delete('core.catalogue_manage');
   }
 
   const today = todayIso ?? new Date().toISOString().slice(0, 10);

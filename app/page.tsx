@@ -329,12 +329,22 @@ export default function AccountingApp() {
     setProducts((prodRes.data as Product[] | null) ?? []);
     setSub(loadedSub);
 
-    const loadedEntitlements = resolveEntitlements(loadedSub, 'owner', todayLocal());
+    const currentRole = (memberships.find(m => m.id === orgId)?.role || 'owner').trim().toLowerCase();
+    const loadedEntitlements = resolveEntitlements(loadedSub, currentRole, todayLocal());
     const loadedHasRentals = hasCapability(loadedEntitlements, 'rentals.properties');
     const loadedHasTransport = hasCapability(loadedEntitlements, 'transport.trips');
     const loadedHasStock = hasCapability(loadedEntitlements, 'inventory.stock_control');
 
-    if (loadedHasRentals && !loadedHasTransport && !loadedHasStock) {
+    if (currentRole === 'driver' && loadedHasTransport) {
+      setTransportTab('TRIPS');
+      setSection(previous => (previous === 'OVERVIEW' ? 'TRANSPORT' : previous));
+    } else if (currentRole === 'caretaker' && loadedHasRentals) {
+      setSection(previous =>
+        previous === 'OVERVIEW' || previous === 'RENTALS' ? 'RENTALS_OVERVIEW' : previous
+      );
+    } else if (currentRole === 'accountant' && hasCapability(loadedEntitlements, 'core.gl_statements')) {
+      setSection(previous => (previous === 'OVERVIEW' ? 'STATEMENTS' : previous));
+    } else if (loadedHasRentals && !loadedHasTransport && !loadedHasStock) {
       setSection(previous =>
         previous === 'OVERVIEW' || previous === 'RENTALS' ? 'RENTALS_OVERVIEW' : previous
       );
@@ -377,7 +387,7 @@ export default function AccountingApp() {
 
     const messages = [docRes.error?.message, expRes.error?.message].filter(Boolean);
     setErrorMessage(messages.length > 0 ? messages.join(' | ') : null);
-  }, []);
+  }, [memberships]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- initial data load
@@ -534,7 +544,10 @@ export default function AccountingApp() {
     [sub, org?.role]
   );
 
-  const subscriptionLocked = !entitlements.canWrite;
+  const normalizedRole = (org?.role || 'owner').trim().toLowerCase();
+  const isViewerRole = normalizedRole === 'viewer';
+  const isDriverRole = normalizedRole === 'driver';
+  const subscriptionLocked = !entitlements.canWrite || isViewerRole;
   const isGrowthPlus =
     hasCapability(entitlements, 'inventory.stock_control') ||
     hasCapability(entitlements, 'core.suppliers_ap');
@@ -708,6 +721,7 @@ export default function AccountingApp() {
 
   const triggerQuickAction = (actionId: QuickActionItem['id']) => {
     setQuickCreateOpen(false);
+    if (isDriverRole) return;
     if (subscriptionLocked) {
       toast.error('This workspace is read-only until its subscription is renewed.');
       return;
@@ -1142,7 +1156,7 @@ export default function AccountingApp() {
 
   type NavItem = { id: Section; label: string; icon: typeof LayoutDashboard };
 
-  const accountingNavItems: NavItem[] = [
+  const accountingNavItems: NavItem[] = normalizedRole === 'driver' ? [] : [
     ...(!hasTransportAddon
       ? [{ id: 'OVERVIEW' as Section, label: 'Overview', icon: LayoutDashboard }]
       : []),
@@ -1206,30 +1220,36 @@ export default function AccountingApp() {
     active: boolean;
     onClick: () => void;
   }[] = [
-    {
-      label: 'Transport Command',
-      icon: LayoutDashboard,
-      active: section === 'OVERVIEW',
-      onClick: () => setSection('OVERVIEW')
-    },
+    ...(normalizedRole !== 'driver'
+      ? [{
+          label: 'Transport Command',
+          icon: LayoutDashboard,
+          active: section === 'OVERVIEW',
+          onClick: () => setSection('OVERVIEW')
+        }]
+      : []),
     {
       label: 'Trips & Charters',
       icon: MapPin,
       active: section === 'TRANSPORT' && transportTab === 'TRIPS',
       onClick: () => openTransportTab('TRIPS')
     },
-    {
-      label: 'Fleet Vehicles',
-      icon: Truck,
-      active: section === 'TRANSPORT' && transportTab === 'FLEET',
-      onClick: () => openTransportTab('FLEET')
-    },
-    {
-      label: 'Drivers',
-      icon: Users,
-      active: section === 'TRANSPORT' && transportTab === 'DRIVERS',
-      onClick: () => openTransportTab('DRIVERS')
-    },
+    ...(hasCapability(entitlements, 'transport.vehicles')
+      ? [{
+          label: 'Fleet Vehicles',
+          icon: Truck,
+          active: section === 'TRANSPORT' && transportTab === 'FLEET',
+          onClick: () => openTransportTab('FLEET')
+        }]
+      : []),
+    ...(hasCapability(entitlements, 'transport.drivers')
+      ? [{
+          label: 'Drivers',
+          icon: Users,
+          active: section === 'TRANSPORT' && transportTab === 'DRIVERS',
+          onClick: () => openTransportTab('DRIVERS')
+        }]
+      : []),
     {
       label: 'Fuel & Fleet Costs',
       icon: Fuel,
@@ -1274,6 +1294,23 @@ export default function AccountingApp() {
           icon: Wallet,
           active: section === 'EXPENSES',
           onClick: () => setSection('EXPENSES')
+        }
+      ]
+    : hasTransportAddon && normalizedRole === 'driver'
+    ? [
+        {
+          key: 'trips',
+          label: 'Trips',
+          icon: MapPin,
+          active: section === 'TRANSPORT' && transportTab === 'TRIPS',
+          onClick: () => openTransportTab('TRIPS')
+        },
+        {
+          key: 'costs',
+          label: 'Costs',
+          icon: Fuel,
+          active: section === 'TRANSPORT' && transportTab === 'COSTS',
+          onClick: () => openTransportTab('COSTS')
         }
       ]
     : hasTransportAddon
@@ -1452,7 +1489,7 @@ export default function AccountingApp() {
               <div className="min-w-0 flex-1">
                 <div className="font-bold text-sm truncate">{org?.name}</div>
                 <div className="text-xs text-muted truncate">
-                  {sub?.plan || 'STARTER'} &middot; {(org?.role || 'owner').toUpperCase()}
+                  {sub?.plan || 'STARTER'} · {(org?.role || 'owner').toUpperCase()}
                 </div>
               </div>
             </div>
@@ -1602,7 +1639,7 @@ export default function AccountingApp() {
               )}
 
               <div className="space-y-1.5">
-                {hasTransportAddon && (
+                {hasTransportAddon && accountingNavItems.length > 0 && (
                   <div className="px-3 text-xs font-semibold uppercase tracking-wider text-muted">
                     Finance
                   </div>
@@ -1733,11 +1770,11 @@ export default function AccountingApp() {
 
       {/* MAIN CONTENT */}
       <main className="flex-1 min-w-0 p-4 md:p-8 max-w-6xl space-y-6">
-        {subscriptionLocked && sub && (
+        {subscriptionLocked && (sub || isViewerRole) && (
           <div className="p-3 bg-amber-50 border border-amber-200 text-amber-900 rounded-xl text-xs font-medium">
-            Subscription {sub.status === 'SUSPENDED' ? 'suspended' : 'expired'} (ended{' '}
-            {sub.current_period_end}). You can still view and export your records, but creating
-            new documents or expenses is locked until renewed.
+            {isViewerRole
+              ? 'Viewer access is read-only. You can view workspace records but cannot make changes.'
+              : `Subscription ${sub?.status === 'SUSPENDED' ? 'suspended' : 'expired'} (ended ${sub?.current_period_end}). You can still view and export your records, but creating new documents or expenses is locked until renewed.`}
           </div>
         )}
 
@@ -1764,13 +1801,15 @@ export default function AccountingApp() {
             <div className="flex items-center gap-2.5">
               {(section === 'OVERVIEW' || section === 'TRANSPORT') && hasTransportAddon && (
                 <>
-                  <button
-                    disabled={subscriptionLocked}
-                    onClick={() => openTransportTab('TRIPS')}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-accent hover:bg-accent-hover text-accent-fg text-sm font-semibold shadow-xs transition disabled:opacity-50"
-                  >
-                    <MapPin className="w-4 h-4" /> Dispatch Trip
-                  </button>
+                  {!isDriverRole && (
+                    <button
+                      disabled={subscriptionLocked}
+                      onClick={() => openTransportTab('TRIPS')}
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-accent hover:bg-accent-hover text-accent-fg text-sm font-semibold shadow-xs transition disabled:opacity-50"
+                    >
+                      <MapPin className="w-4 h-4" /> Dispatch Trip
+                    </button>
+                  )}
                   <button
                     disabled={subscriptionLocked}
                     onClick={() => openTransportTab('COSTS')}
@@ -1811,9 +1850,9 @@ export default function AccountingApp() {
         )}
 
         {/* Desktop Search & Date Presets Bar (Collapsed into sheet on mobile) */}
-        {((!hasTransportAddon && section === 'OVERVIEW') ||
+        {(!isDriverRole && ((!hasTransportAddon && section === 'OVERVIEW') ||
           section === 'SALES' ||
-          section === 'EXPENSES') && (
+          section === 'EXPENSES')) && (
           <div className="hidden md:flex bg-surface border border-surface-border shadow-xs p-3.5 rounded-2xl flex-col lg:flex-row gap-3 items-stretch lg:items-center">
             <div className="relative flex-1">
               <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -2314,6 +2353,7 @@ export default function AccountingApp() {
         {hasTransportAddon && section === 'TRANSPORT' && org && (
           <TransportSection
             orgId={org.id}
+            userRole={normalizedRole}
             currency={currency}
             customers={customers}
             docs={docs}
@@ -2352,6 +2392,7 @@ export default function AccountingApp() {
             onSaved={loadUserAndOrgs}
             isIntelligencePlus={isIntelligencePlus}
             hasRentalsAddon={hasRentalsAddon}
+            hasTransportAddon={hasTransportAddon}
             currentUserId={user.id}
             userEmail={user.email ?? undefined}
             isReadOnly={subscriptionLocked}
@@ -2381,7 +2422,7 @@ export default function AccountingApp() {
 
         {/* Centered Contextual Quick-Create Button */}
         <div className="flex justify-center">
-          <button
+          {!isDriverRole && <button
             type="button"
             disabled={subscriptionLocked}
             onClick={() => setQuickCreateOpen(true)}
@@ -2389,7 +2430,7 @@ export default function AccountingApp() {
             className="-mt-5 h-12 w-12 rounded-2xl bg-accent hover:bg-accent-hover text-accent-fg shadow-lg shadow-blue-600/25 flex items-center justify-center transition active:scale-95 disabled:opacity-50"
           >
             <Plus className="w-6 h-6" />
-          </button>
+          </button>}
         </div>
 
         {mobilePrimaryTabs.slice(2, 3).map(tab => (
@@ -2420,7 +2461,7 @@ export default function AccountingApp() {
 
       {/* MOBILE CONTEXTUAL QUICK-CREATE SHEET */}
       <ModalSheet
-        open={quickCreateOpen}
+        open={quickCreateOpen && !isDriverRole}
         onClose={() => setQuickCreateOpen(false)}
         title={`Create in ${activeModule.title}`}
         subtitle="Choose an action for your current workspace"
@@ -2448,7 +2489,7 @@ export default function AccountingApp() {
         open={mobileMoreOpen}
         onClose={() => setMobileMoreOpen(false)}
         title={org?.name || 'Workspace'}
-        subtitle={`${sub?.plan || 'STARTER'} Â· ${(org?.role || 'owner').toUpperCase()}`}
+        subtitle={`${sub?.plan || 'STARTER'} \u00b7 ${(org?.role || 'owner').toUpperCase()}`}
       >
         {memberships.length > 1 && (
           <div>
