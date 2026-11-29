@@ -14,7 +14,11 @@ import {
   Eye,
   Download,
   Share2,
-  Receipt
+  Receipt,
+  ShieldCheck,
+  Pencil,
+  X,
+  CheckCircle2
 } from 'lucide-react';
 
 export interface Vehicle {
@@ -33,6 +37,17 @@ export interface Driver {
   phone: string | null;
   license_no: string | null;
   license_expiry: string | null;
+  national_id_no?: string | null;
+  dl_classes?: string | null;
+  psv_badge_no?: string | null;
+  psv_badge_expiry?: string | null;
+  good_conduct_ref?: string | null;
+  good_conduct_expiry?: string | null;
+  kra_pin?: string | null;
+  emergency_contact_name?: string | null;
+  emergency_contact_phone?: string | null;
+  kyc_verified?: boolean;
+  compliance_notes?: string | null;
   status: 'ACTIVE' | 'INACTIVE';
 }
 
@@ -84,12 +99,52 @@ type Props = {
   onOpenReceipt?: (item: DocumentRecord) => void;
 };
 
-function licenseAlertStatus(expiry: string | null): 'EXPIRED' | 'SOON' | 'OK' {
-  if (!expiry) return 'OK';
-  const today = todayLocal();
-  if (expiry < today) return 'EXPIRED';
-  const diffDays = (new Date(expiry).getTime() - new Date(today).getTime()) / (1000 * 60 * 60 * 24);
-  return diffDays <= 30 ? 'SOON' : 'OK';
+export type DriverComplianceResult = {
+  level: 'COMPLIANT' | 'EXPIRING_SOON' | 'BLOCKED' | 'UNVERIFIED';
+  canDispatch: boolean;
+  issues: string[];
+};
+
+function evaluateDriverCompliance(d: Driver, todayIso: string): DriverComplianceResult {
+  const issues: string[] = [];
+  let blocked = false;
+  let expiringSoon = false;
+
+  const soonCutoff = new Date(todayIso + 'T00:00:00Z');
+  soonCutoff.setUTCDate(soonCutoff.getUTCDate() + 30);
+  const soonIso = soonCutoff.toISOString().slice(0, 10);
+
+  if (d.status !== 'ACTIVE') {
+    blocked = true;
+    issues.push('Driver Inactive / Suspended');
+  }
+
+  const checkDate = (label: string, dateVal?: string | null, required = false) => {
+    if (!dateVal) {
+      if (required) issues.push(`Missing ${label}`);
+      return;
+    }
+    if (dateVal < todayIso) {
+      blocked = true;
+      issues.push(`${label} Expired (${dateVal})`);
+    } else if (dateVal <= soonIso) {
+      expiringSoon = true;
+      issues.push(`${label} Expiring (${dateVal})`);
+    }
+  };
+
+  if (!d.national_id_no) issues.push('Missing National ID');
+  if (!d.license_no) issues.push('Missing NTSA DL No.');
+  checkDate('NTSA DL', d.license_expiry, true);
+  checkDate('PSV Badge', d.psv_badge_expiry, false);
+  checkDate('Good Conduct', d.good_conduct_expiry, false);
+
+  if (blocked) return { level: 'BLOCKED', canDispatch: false, issues };
+  if (expiringSoon) return { level: 'EXPIRING_SOON', canDispatch: true, issues };
+  if (!d.kyc_verified || !d.national_id_no || !d.license_no) {
+    return { level: 'UNVERIFIED', canDispatch: true, issues };
+  }
+  return { level: 'COMPLIANT', canDispatch: true, issues: [] };
 }
 
 export default function TransportSection({
@@ -128,11 +183,24 @@ export default function TransportSection({
   const [vehicleType, setVehicleType] = useState('MPV');
   const [capacity, setCapacity] = useState('7');
 
-  // Driver form
+  // Driver KYC & PSV form
   const [driverName, setDriverName] = useState('');
   const [driverPhone, setDriverPhone] = useState('');
+  const [driverNationalId, setDriverNationalId] = useState('');
+  const [driverKraPin, setDriverKraPin] = useState('');
   const [licenseNo, setLicenseNo] = useState('');
+  const [dlClasses, setDlClasses] = useState('');
   const [licenseExpiry, setLicenseExpiry] = useState('');
+  const [psvBadgeNo, setPsvBadgeNo] = useState('');
+  const [psvBadgeExpiry, setPsvBadgeExpiry] = useState('');
+  const [goodConductRef, setGoodConductRef] = useState('');
+  const [goodConductExpiry, setGoodConductExpiry] = useState('');
+  const [emergencyPhone, setEmergencyPhone] = useState('');
+  const [kycVerified, setKycVerified] = useState(false);
+
+  // Inline Driver KYC edit state
+  const [editingDriverId, setEditingDriverId] = useState<string | null>(null);
+  const [editDriverForm, setEditDriverForm] = useState<Partial<Driver>>({});
 
   // Trip form (matches shared public.customers schema)
   const [tripDate, setTripDate] = useState(todayLocal);
@@ -280,8 +348,17 @@ export default function TransportSection({
       org_id: orgId,
       full_name: driverName.trim(),
       phone: driverPhone.trim() || null,
-      license_no: licenseNo.trim() || null,
-      license_expiry: licenseExpiry || null
+      national_id_no: driverNationalId.trim() || null,
+      kra_pin: driverKraPin.trim().toUpperCase() || null,
+      license_no: licenseNo.trim().toUpperCase() || null,
+      dl_classes: dlClasses.trim().toUpperCase() || null,
+      license_expiry: licenseExpiry || null,
+      psv_badge_no: psvBadgeNo.trim().toUpperCase() || null,
+      psv_badge_expiry: psvBadgeExpiry || null,
+      good_conduct_ref: goodConductRef.trim().toUpperCase() || null,
+      good_conduct_expiry: goodConductExpiry || null,
+      emergency_contact_phone: emergencyPhone.trim() || null,
+      kyc_verified: kycVerified
     });
     if (error) {
       setErrorMsg(error.message);
@@ -289,9 +366,69 @@ export default function TransportSection({
     }
     setDriverName('');
     setDriverPhone('');
+    setDriverNationalId('');
+    setDriverKraPin('');
     setLicenseNo('');
+    setDlClasses('');
     setLicenseExpiry('');
+    setPsvBadgeNo('');
+    setPsvBadgeExpiry('');
+    setGoodConductRef('');
+    setGoodConductExpiry('');
+    setEmergencyPhone('');
+    setKycVerified(false);
     loadData();
+  };
+
+  const startEditDriver = (d: Driver) => {
+    setEditingDriverId(d.id);
+    setEditDriverForm({ ...d });
+  };
+
+  const handleSaveDriverEdit = async (driverId: string) => {
+    setErrorMsg(null);
+    const { error } = await supabase
+      .from('drivers')
+      .update({
+        full_name: (editDriverForm.full_name || '').trim(),
+        phone: (editDriverForm.phone || '').trim() || null,
+        national_id_no: (editDriverForm.national_id_no || '').trim() || null,
+        kra_pin: (editDriverForm.kra_pin || '').trim().toUpperCase() || null,
+        license_no: (editDriverForm.license_no || '').trim().toUpperCase() || null,
+        dl_classes: (editDriverForm.dl_classes || '').trim().toUpperCase() || null,
+        license_expiry: editDriverForm.license_expiry || null,
+        psv_badge_no: (editDriverForm.psv_badge_no || '').trim().toUpperCase() || null,
+        psv_badge_expiry: editDriverForm.psv_badge_expiry || null,
+        good_conduct_ref: (editDriverForm.good_conduct_ref || '').trim().toUpperCase() || null,
+        good_conduct_expiry: editDriverForm.good_conduct_expiry || null,
+        emergency_contact_phone: (editDriverForm.emergency_contact_phone || '').trim() || null,
+        kyc_verified: Boolean(editDriverForm.kyc_verified)
+      })
+      .eq('id', driverId);
+    if (error) {
+      setErrorMsg(error.message);
+      return;
+    }
+    setEditingDriverId(null);
+    setEditDriverForm({});
+    loadData();
+  };
+
+  const handleToggleDriverKyc = async (d: Driver) => {
+    setErrorMsg(null);
+    const { error } = await supabase.from('drivers').update({ kyc_verified: !d.kyc_verified }).eq('id', d.id);
+    if (error) setErrorMsg(error.message);
+    else loadData();
+  };
+
+  const handleToggleDriverStatus = async (d: Driver) => {
+    setErrorMsg(null);
+    const { error } = await supabase
+      .from('drivers')
+      .update({ status: d.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE' })
+      .eq('id', d.id);
+    if (error) setErrorMsg(error.message);
+    else loadData();
   };
 
   const handleSelectCustomer = (customerId: string) => {
@@ -317,6 +454,17 @@ export default function TransportSection({
   const handleAddTrip = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+
+    if (tripDriverId) {
+      const assignedDriver = driverMap.get(tripDriverId);
+      if (assignedDriver) {
+        const comp = evaluateDriverCompliance(assignedDriver, todayLocal());
+        if (!comp.canDispatch) {
+          setErrorMsg(`Dispatch blocked for ${assignedDriver.full_name}: ${comp.issues.join(', ')}. Renew or update KYC first.`);
+          return;
+        }
+      }
+    }
 
     const cleanName = tripClient.trim();
     if (!cleanName) {
@@ -799,7 +947,21 @@ export default function TransportSection({
                 </select>
                 <select value={tripDriverId} onChange={e => setTripDriverId(e.target.value)} className="w-full border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs bg-white">
                   <option value="">Select Driver (Optional)</option>
-                  {drivers.map(d => <option key={d.id} value={d.id}>{d.full_name}</option>)}
+                  {drivers.map(d => {
+                    const comp = evaluateDriverCompliance(d, todayLocal());
+                    return (
+                      <option key={d.id} value={d.id} disabled={!comp.canDispatch}>
+                        {d.full_name}
+                        {!comp.canDispatch
+                          ? ` [BLOCKED: ${comp.issues[0]}]`
+                          : comp.level === 'EXPIRING_SOON'
+                          ? ' [Expiring Soon]'
+                          : d.kyc_verified
+                          ? ' [KYC Verified]'
+                          : ''}
+                      </option>
+                    );
+                  })}
                 </select>
                 <input type="number" required min="0" step="0.01" placeholder={`Agreed Fare (${currency})`} value={tripFare} onChange={e => setTripFare(e.target.value)} className="w-full border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs" />
                 <button type="submit" className="w-full px-3 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm sm:text-xs font-semibold">Schedule Trip</button>
@@ -1052,50 +1214,194 @@ export default function TransportSection({
       )}
 
       {/* DRIVERS */}
-      {tab === 'DRIVERS' && (
-        <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-4">
-          <h3 className="text-sm font-bold text-slate-900">Drivers &amp; License Compliance</h3>
-          {!isReadOnly && (
-            <form onSubmit={handleAddDriver} className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-2.5">
-              <input type="text" required placeholder="Full Name" value={driverName} onChange={e => setDriverName(e.target.value)} className="w-full border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs" />
-              <input type="text" placeholder="Phone (+254...)" value={driverPhone} onChange={e => setDriverPhone(e.target.value)} className="w-full border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs" />
-              <input type="text" placeholder="License No." value={licenseNo} onChange={e => setLicenseNo(e.target.value)} className="w-full border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs" />
-              <input type="date" value={licenseExpiry} onChange={e => setLicenseExpiry(e.target.value)} className="w-full border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs" />
-              <button type="submit" className="w-full px-3 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-sm sm:text-xs font-semibold">Add Driver</button>
-            </form>
-          )}
-          <div className="divide-y divide-slate-100 text-xs">
-            {drivers.map(d => {
-              const alertState = licenseAlertStatus(d.license_expiry);
-              return (
-                <div key={d.id} className="py-2.5 flex flex-wrap justify-between items-center gap-2">
-                  <div>
-                    <span className="font-semibold text-slate-900">{d.full_name}</span>
-                    <span className="ml-2 text-slate-500">
-                      {d.phone || '-'} &middot; Lic: {d.license_no || '-'}
-                      {d.license_expiry ? ` (Exp: ${d.license_expiry})` : ''}
-                    </span>
+      {tab === 'DRIVERS' && (() => {
+        const today = todayLocal();
+        const complianceStats = drivers.reduce(
+          (acc, d) => {
+            const res = evaluateDriverCompliance(d, today);
+            if (res.level === 'BLOCKED') acc.blocked += 1;
+            else if (res.level === 'EXPIRING_SOON') acc.expiring += 1;
+            else if (res.level === 'COMPLIANT') acc.compliant += 1;
+            else acc.unverified += 1;
+            return acc;
+          },
+          { compliant: 0, expiring: 0, blocked: 0, unverified: 0 }
+        );
+
+        return (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3">
+                <p className="text-[11px] font-semibold text-emerald-700">KYC &amp; PSV Compliant</p>
+                <p className="text-lg font-bold text-emerald-900 mt-0.5">{complianceStats.compliant}</p>
+              </div>
+              <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3">
+                <p className="text-[11px] font-semibold text-amber-700">Expiring (&le;30d)</p>
+                <p className="text-lg font-bold text-amber-900 mt-0.5">{complianceStats.expiring}</p>
+              </div>
+              <div className="bg-rose-50 border border-rose-200 rounded-2xl p-3">
+                <p className="text-[11px] font-semibold text-rose-700">Dispatch Blocked</p>
+                <p className="text-lg font-bold text-rose-900 mt-0.5">{complianceStats.blocked}</p>
+              </div>
+              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3">
+                <p className="text-[11px] font-semibold text-slate-600">Pending KYC</p>
+                <p className="text-lg font-bold text-slate-900 mt-0.5">{complianceStats.unverified}</p>
+              </div>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-5">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Driver KYC &amp; PSV Compliance Registry</h3>
+                <p className="text-xs text-slate-500">NTSA Driving License, PSV Badge, Good Conduct &amp; Identity Verification</p>
+              </div>
+
+              {!isReadOnly && (
+                <form onSubmit={handleAddDriver} className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 sm:p-4 space-y-3">
+                  <p className="text-xs font-bold text-slate-700 uppercase tracking-wide">Onboard New Driver (KYC &amp; PSV)</p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2.5">
+                    <input type="text" required placeholder="Full Legal Name *" value={driverName} onChange={e => setDriverName(e.target.value)} className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs" />
+                    <input type="text" placeholder="Phone (+254...)" value={driverPhone} onChange={e => setDriverPhone(e.target.value)} className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs" />
+                    <input type="text" placeholder="National ID / Passport No." value={driverNationalId} onChange={e => setDriverNationalId(e.target.value)} className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs" />
+                    <input type="text" placeholder="KRA PIN (e.g. A001234567Z)" value={driverKraPin} onChange={e => setDriverKraPin(e.target.value)} className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs uppercase" />
                   </div>
-                  <div className="flex items-center gap-2">
-                    {alertState !== 'OK' && (
-                      <span
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded font-semibold ${
-                          alertState === 'EXPIRED' ? 'bg-rose-50 text-rose-700' : 'bg-amber-50 text-amber-700'
-                        }`}
-                      >
-                        <AlertTriangle className="w-3 h-3" />
-                        {alertState === 'EXPIRED' ? 'License Expired' : 'Expiring Soon'}
-                      </span>
-                    )}
-                    <span className="px-2 py-0.5 rounded bg-slate-100 font-semibold">{d.status}</span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2.5">
+                    <input type="text" placeholder="NTSA DL Number" value={licenseNo} onChange={e => setLicenseNo(e.target.value)} className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs uppercase" />
+                    <input type="text" placeholder="DL Classes (e.g. B, C1, D1)" value={dlClasses} onChange={e => setDlClasses(e.target.value)} className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs uppercase" />
+                    <div>
+                      <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">DL Expiry Date</label>
+                      <input type="date" value={licenseExpiry} onChange={e => setLicenseExpiry(e.target.value)} className="w-full bg-white border border-slate-300 rounded-xl p-2 text-sm sm:text-xs" />
+                    </div>
+                    <input type="text" placeholder="PSV Badge No." value={psvBadgeNo} onChange={e => setPsvBadgeNo(e.target.value)} className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs uppercase" />
                   </div>
-                </div>
-              );
-            })}
-            {drivers.length === 0 && <p className="text-slate-400">No drivers added yet.</p>}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2.5">
+                    <div>
+                      <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">PSV Badge Expiry</label>
+                      <input type="date" value={psvBadgeExpiry} onChange={e => setPsvBadgeExpiry(e.target.value)} className="w-full bg-white border border-slate-300 rounded-xl p-2 text-sm sm:text-xs" />
+                    </div>
+                    <input type="text" placeholder="Good Conduct Ref No." value={goodConductRef} onChange={e => setGoodConductRef(e.target.value)} className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs uppercase" />
+                    <div>
+                      <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">Good Conduct Expiry</label>
+                      <input type="date" value={goodConductExpiry} onChange={e => setGoodConductExpiry(e.target.value)} className="w-full bg-white border border-slate-300 rounded-xl p-2 text-sm sm:text-xs" />
+                    </div>
+                    <input type="text" placeholder="Next of Kin / Emergency Phone" value={emergencyPhone} onChange={e => setEmergencyPhone(e.target.value)} className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs" />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                    <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                      <input type="checkbox" checked={kycVerified} onChange={e => setKycVerified(e.target.checked)} className="rounded border-slate-300" />
+                      Physical ID, NTSA Portal &amp; PSV Documents Verified
+                    </label>
+                    <button type="submit" className="w-full sm:w-auto px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-sm sm:text-xs font-semibold">
+                      Save Driver KYC
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              <div className="space-y-3">
+                {drivers.map(d => {
+                  const comp = evaluateDriverCompliance(d, today);
+                  const isEditing = editingDriverId === d.id;
+                  return (
+                    <div key={d.id} className="border border-slate-200 rounded-2xl p-3.5 sm:p-4 space-y-3 bg-white">
+                      {!isEditing ? (
+                        <>
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-bold text-sm text-slate-900">{d.full_name}</span>
+                                {d.kyc_verified && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                    <ShieldCheck className="w-3 h-3" /> KYC Verified
+                                  </span>
+                                )}
+                                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                                  comp.level === 'BLOCKED' ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                    : comp.level === 'EXPIRING_SOON' ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                                    : comp.level === 'COMPLIANT' ? 'bg-emerald-50 text-emerald-700'
+                                    : 'bg-slate-100 text-slate-700'
+                                }`}>
+                                  {comp.level === 'BLOCKED' && <AlertTriangle className="w-3 h-3" />}
+                                  {comp.level === 'BLOCKED' ? 'Dispatch Blocked'
+                                    : comp.level === 'EXPIRING_SOON' ? 'Expiring Soon'
+                                    : comp.level === 'COMPLIANT' ? 'PSV Compliant'
+                                    : 'Incomplete KYC'}
+                                </span>
+                              </div>
+                              <p className="text-xs text-slate-500 mt-0.5">
+                                {d.phone || 'No phone'} &middot; ID: <strong className="text-slate-700">{d.national_id_no || 'Missing'}</strong>
+                                {d.kra_pin ? ` · KRA: ${d.kra_pin}` : ''}
+                              </p>
+                            </div>
+                            {!isReadOnly && (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <button type="button" onClick={() => handleToggleDriverKyc(d)} className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border ${d.kyc_verified ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}>
+                                  {d.kyc_verified ? 'Verified' : 'Verify KYC'}
+                                </button>
+                                <button type="button" onClick={() => startEditDriver(d)} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-slate-300 text-slate-700 hover:bg-slate-50">
+                                  <Pencil className="w-3 h-3 text-blue-600" /> Edit KYC
+                                </button>
+                                <button type="button" onClick={() => handleToggleDriverStatus(d)} className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold ${d.status === 'ACTIVE' ? 'bg-slate-100 text-slate-700 hover:bg-rose-50 hover:text-rose-700' : 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200'}`}>
+                                  {d.status === 'ACTIVE' ? 'Suspend' : 'Activate'}
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                          {comp.issues.length > 0 && (
+                            <div className="text-xs text-slate-600 bg-slate-50 rounded-xl px-3 py-2">
+                              {comp.issues.join(' · ')}
+                            </div>
+                          )}
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs text-slate-600">
+                            <p>NTSA DL: <strong>{d.license_no || 'Missing'}</strong>{d.license_expiry ? ` · Exp ${d.license_expiry}` : ''}</p>
+                            <p>PSV: <strong>{d.psv_badge_no || 'Not set'}</strong>{d.psv_badge_expiry ? ` · Exp ${d.psv_badge_expiry}` : ''}</p>
+                            <p>Good Conduct: <strong>{d.good_conduct_ref || 'Not set'}</strong>{d.good_conduct_expiry ? ` · Exp ${d.good_conduct_expiry}` : ''}</p>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="space-y-3">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2.5">
+                            <input type="text" value={editDriverForm.full_name || ''} onChange={e => setEditDriverForm(v => ({ ...v, full_name: e.target.value }))} className="w-full border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs" placeholder="Full Legal Name" />
+                            <input type="text" value={editDriverForm.phone || ''} onChange={e => setEditDriverForm(v => ({ ...v, phone: e.target.value }))} className="w-full border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs" placeholder="Phone" />
+                            <input type="text" value={editDriverForm.national_id_no || ''} onChange={e => setEditDriverForm(v => ({ ...v, national_id_no: e.target.value }))} className="w-full border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs" placeholder="National ID / Passport" />
+                            <input type="text" value={editDriverForm.kra_pin || ''} onChange={e => setEditDriverForm(v => ({ ...v, kra_pin: e.target.value }))} className="w-full border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs uppercase" placeholder="KRA PIN" />
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2.5">
+                            <input type="text" value={editDriverForm.license_no || ''} onChange={e => setEditDriverForm(v => ({ ...v, license_no: e.target.value }))} className="w-full border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs uppercase" placeholder="NTSA DL Number" />
+                            <input type="text" value={editDriverForm.dl_classes || ''} onChange={e => setEditDriverForm(v => ({ ...v, dl_classes: e.target.value }))} className="w-full border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs uppercase" placeholder="DL Classes" />
+                            <input type="date" value={editDriverForm.license_expiry || ''} onChange={e => setEditDriverForm(v => ({ ...v, license_expiry: e.target.value }))} className="w-full border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs" />
+                            <input type="text" value={editDriverForm.psv_badge_no || ''} onChange={e => setEditDriverForm(v => ({ ...v, psv_badge_no: e.target.value }))} className="w-full border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs uppercase" placeholder="PSV Badge No." />
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2.5">
+                            <input type="date" value={editDriverForm.psv_badge_expiry || ''} onChange={e => setEditDriverForm(v => ({ ...v, psv_badge_expiry: e.target.value }))} className="w-full border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs" />
+                            <input type="text" value={editDriverForm.good_conduct_ref || ''} onChange={e => setEditDriverForm(v => ({ ...v, good_conduct_ref: e.target.value }))} className="w-full border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs uppercase" placeholder="Good Conduct Ref" />
+                            <input type="date" value={editDriverForm.good_conduct_expiry || ''} onChange={e => setEditDriverForm(v => ({ ...v, good_conduct_expiry: e.target.value }))} className="w-full border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs" />
+                            <input type="text" value={editDriverForm.emergency_contact_phone || ''} onChange={e => setEditDriverForm(v => ({ ...v, emergency_contact_phone: e.target.value }))} className="w-full border border-slate-300 rounded-xl p-2.5 text-sm sm:text-xs" placeholder="Emergency Phone" />
+                          </div>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700">
+                              <input type="checkbox" checked={Boolean(editDriverForm.kyc_verified)} onChange={e => setEditDriverForm(v => ({ ...v, kyc_verified: e.target.checked }))} className="rounded border-slate-300" />
+                              KYC Verified
+                            </label>
+                            <div className="flex gap-2">
+                              <button type="button" onClick={() => { setEditingDriverId(null); setEditDriverForm({}); }} className="inline-flex items-center gap-1 px-3 py-2 rounded-lg text-xs font-semibold border border-slate-300 text-slate-700">
+                                <X className="w-3 h-3" /> Cancel
+                              </button>
+                              <button type="button" onClick={() => handleSaveDriverEdit(d.id)} className="inline-flex items-center gap-1 px-3 py-2 rounded-lg text-xs font-semibold bg-emerald-600 text-white">
+                                <CheckCircle2 className="w-3 h-3" /> Save
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+                {drivers.length === 0 && <p className="text-slate-400 text-sm">No drivers added yet.</p>}
+              </div>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* FUEL & MAINTENANCE COSTS */}
       {tab === 'COSTS' && (

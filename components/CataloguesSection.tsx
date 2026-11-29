@@ -371,7 +371,7 @@ export default function CataloguesSection({
   if (mode === 'CUSTOMERS') {
     return (
       <div className="space-y-6">
-        <form onSubmit={handleAddCustomer} className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+        {isReadOnly ? (<div className="bg-slate-100 border border-slate-200 rounded-2xl px-4 py-3 text-xs font-medium text-slate-600">Read-only access: Only an <strong>Owner</strong> or <strong>Accountant</strong> can add, edit, or delete customer records.</div>) : (<form onSubmit={handleAddCustomer} className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
           <h3 className="font-bold text-slate-800 flex items-center gap-2 text-sm">
             <PlusCircle className="w-4 h-4 text-blue-600" /> Add Customer
           </h3>
@@ -387,7 +387,7 @@ export default function CataloguesSection({
               Save Customer
             </button>
           </div>
-        </form>
+        </form>)}
 
         <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
@@ -710,7 +710,7 @@ export default function CataloguesSection({
 
   return (
     <div className="space-y-6">
-      <form onSubmit={handleAddProduct} className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+      {isReadOnly ? (<div className="bg-slate-100 border border-slate-200 rounded-2xl px-4 py-3 text-xs font-medium text-slate-600">Read-only access: Only an <strong>Owner</strong> or <strong>Accountant</strong> can add items or edit product prices.</div>) : (<form onSubmit={handleAddProduct} className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
         <h3 className="font-bold text-slate-800 flex items-center gap-2 text-sm">
           <PlusCircle className="w-4 h-4 text-blue-600" /> Add Product or Service
         </h3>
@@ -754,7 +754,7 @@ export default function CataloguesSection({
             />
           </div>
         )}
-      </form>
+      </form>)}
 
       <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3">
         <h3 className="font-bold text-slate-800 flex items-center gap-2 text-sm">

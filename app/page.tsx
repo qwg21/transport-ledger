@@ -547,6 +547,8 @@ export default function AccountingApp() {
   const hasRentalsAddon = hasCapability(entitlements, 'rentals.properties');
   const canManageOwners = hasCapability(entitlements, 'rentals.owners_remittances');
   const isRentalsOnlySpecialist = hasRentalsAddon && !hasTransportAddon && !canManageStockControl;
+  const canManageCustomers = hasCapability(entitlements, 'core.customers_manage');
+  const canManageCatalogue = hasCapability(entitlements, 'core.catalogue_manage');
   const canVoidReceipts =
     (org?.role || '').toLowerCase() === 'owner' ||
     (org?.role || '').toLowerCase() === 'accountant';
@@ -2260,7 +2262,7 @@ export default function AccountingApp() {
             customers={customers}
             products={products}
             docs={docs}
-            isReadOnly={subscriptionLocked}
+            isReadOnly={subscriptionLocked || (section === 'CUSTOMERS' ? !canManageCustomers : !canManageCatalogue)}
             onRefresh={() => loadOrgData(org.id)}
           />
         )}

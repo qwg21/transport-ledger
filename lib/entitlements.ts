@@ -11,7 +11,9 @@ export type ModuleId =
 
 export type CapabilityKey =
   | 'core.customers'
+  | 'core.customers_manage'
   | 'core.catalogue'
+  | 'core.catalogue_manage'
   | 'core.sales_documents'
   | 'core.expenses'
   | 'core.basic_reports'
@@ -183,6 +185,12 @@ export function resolveEntitlements(
   // Permitted state (user role within the org)
   const permitted = new Set<CapabilityKey>(enabled);
   const lowerRole = (role || 'member').toLowerCase();
+  const canEditMasterData =
+    lowerRole === 'owner' || lowerRole === 'accountant' || lowerRole === 'admin';
+  if (!canEditMasterData) {
+    permitted.delete('core.customers_manage');
+    permitted.delete('core.catalogue_manage');
+  }
   if (lowerRole === 'driver') {
     for (const cap of Array.from(permitted)) {
       if (!cap.startsWith('transport.trips') && !cap.startsWith('transport.fuel_maintenance')) {
