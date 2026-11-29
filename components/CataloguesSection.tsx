@@ -107,7 +107,9 @@ export default function CataloguesSection({
     const q = customerSearch.trim().toLowerCase();
     if (!q) return customers;
     return customers.filter(c =>
-      ${c.name}    
+      [c.name, c.company_name, c.phone, c.email, c.kra_pin]
+        .filter(Boolean)
+        .join(' ')
         .toLowerCase()
         .includes(q)
     );
